@@ -430,9 +430,9 @@ internal static class CockpitHtml
           <button class="btn-ghost btn-sm" data-testid="btn-refresh-archives" onclick="loadArchives()">Refresh</button>
         </div>
         <table>
-          <thead><tr><th>Table</th><th>Archive File</th><th>Size</th><th>Created (UTC)</th><th>Action</th></tr></thead>
+          <thead><tr><th>Restore Order &amp; Hierarchy</th><th>Table</th><th>Archive File</th><th>Size</th><th>Created (UTC)</th><th>Action</th></tr></thead>
           <tbody data-testid="restore-table-body">
-            <tr><td colspan="5" style="color:var(--muted);">No Parquet archives yet.</td></tr>
+            <tr><td colspan="6" style="color:var(--muted);">No Parquet archives yet.</td></tr>
           </tbody>
         </table>
         <div data-testid="restore-result"></div>
@@ -847,7 +847,7 @@ internal static class CockpitHtml
       const data = await res.json();
       const tbody = document.querySelector('[data-testid="restore-table-body"]');
       if (!data.archives || data.archives.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No Parquet archives found yet. Complete Step 2 first.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No Parquet archives found yet. Complete Step 2 first.</td></tr>';
         return;
       }
 
@@ -860,6 +860,7 @@ internal static class CockpitHtml
 
       tbody.innerHTML = latest.map(a =>
         `<tr>
+          <td><span class="badge" style="${a.isRoot ? 'background:rgba(251,113,133,0.18);color:#fda4af;border-color:rgba(251,113,133,0.4);' : ''}">${a.restoreStep} · ${a.hierarchyLabel}</span></td>
           <td><strong>${a.tableName}</strong></td>
           <td class="mono">${a.fileName}</td>
           <td>${a.sizeKb.toFixed(1)} KB</td>

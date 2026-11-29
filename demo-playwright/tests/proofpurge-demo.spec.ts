@@ -73,6 +73,9 @@ test.describe('ProofPurge Guided Wizard E2E Demo', () => {
     await page.getByTestId('btn-verify').click();
     await expect(page.getByTestId('verify-status-box')).toContainText('AUTHENTIC & INTACT', { timeout: 20_000 });
 
+    await expect(page.getByTestId('restore-table-body')).toContainText('Root Parent');
+    await expect(page.getByTestId('restore-table-body')).toContainText('Child of Accounts');
+
     await page.getByTestId('btn-restore-all').click();
     await expect(page.getByTestId('restore-status-box')).toContainText('Restored 20,000 deleted rows', { timeout: 30_000 });
   });

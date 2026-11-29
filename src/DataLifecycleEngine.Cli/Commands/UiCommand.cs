@@ -407,22 +407,68 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         {
             string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);
             var items = new List<object>();
+
+            // Build Parent -> Child restore hierarchy metadata
+            var parentMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            void MapParents(string parent, IEnumerable<CascadeChild> children)
+            {
+                foreach (var c in children)
+                {
+                    parentMap[c.Table] = parent;
+                    if (c.Children.Count > 0) MapParents(c.Table, c.Children);
+                }
+            }
+            MapParents(policy.RootTable, policy.CascadeChildren);
+
+            var orderIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var inspector = CreateInspector(config.TargetDatabase.Driver);
+                var fks = await inspector.GetForeignKeysAsync(config.TargetDatabase.ConnectionString, ct);
+                var plan = TopologicalSorter.ComputeDeletionOrder(CollectInvolvedTables(policy), fks);
+                var restoreOrder = plan.DeletionOrder.AsEnumerable().Reverse().ToList();
+                for (int i = 0; i < restoreOrder.Count; i++)
+                {
+                    orderIndex[restoreOrder[i]] = i + 1;
+                }
+            }
+            catch
+            {
+                // Fallback ordering if DB is unreachable
+            }
+
             if (Directory.Exists(policyArchiveDir))
             {
-                foreach (var fi in Directory.GetFiles(policyArchiveDir, "*.parquet")
+                var fileEntries = Directory.GetFiles(policyArchiveDir, "*.parquet")
                     .Select(f => new FileInfo(f))
-                    .OrderByDescending(f => f.LastWriteTimeUtc))
-                {
-                    string tableName = Path.GetFileNameWithoutExtension(fi.Name).Split('_')[0];
-                    items.Add(new
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .Select(fi =>
                     {
-                        tableName,
-                        fileName = fi.Name,
-                        fullPath = fi.FullName,
-                        sizeKb = Math.Round(fi.Length / 1024.0, 1),
-                        createdUtc = fi.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
-                    });
-                }
+                        string tableName = Path.GetFileNameWithoutExtension(fi.Name).Split('_')[0];
+                        bool isRoot = string.Equals(tableName, policy.RootTable, StringComparison.OrdinalIgnoreCase);
+                        parentMap.TryGetValue(tableName, out string? parentTable);
+                        int step = orderIndex.TryGetValue(tableName, out int s) ? s : (isRoot ? 1 : 99);
+                        string hierarchyLabel = isRoot
+                            ? "Root Parent"
+                            : !string.IsNullOrEmpty(parentTable) ? $"Child of {parentTable}" : "Child Table";
+
+                        return new
+                        {
+                            tableName,
+                            fileName = fi.Name,
+                            fullPath = fi.FullName,
+                            sizeKb = Math.Round(fi.Length / 1024.0, 1),
+                            createdUtc = fi.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"),
+                            restoreStep = step,
+                            hierarchyLabel,
+                            isRoot
+                        };
+                    })
+                    .OrderBy(x => x.restoreStep)
+                    .ThenBy(x => x.tableName)
+                    .ToList();
+
+                items.AddRange(fileEntries);
             }
 
             await WriteJsonAsync(ctx.Response, 200, new { archives = items });

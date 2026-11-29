@@ -7,7 +7,7 @@ export default defineConfig({
   workers: 1,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:5050',
+    baseURL: 'http://localhost:5055',
     trace: 'on',
     screenshot: 'on',
     video: 'on',
@@ -23,10 +23,10 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'dotnet run --project ../src/DataLifecycleEngine.Cli -- ui --port 5050 -c ../configs/retention-policy.example.yaml',
+    command: 'dotnet run --project ../src/DataLifecycleEngine.Cli -- ui --port 5055 -c ../configs/retention-policy.example.yaml',
     cwd: __dirname,
-    url: 'http://localhost:5050',
-    reuseExistingServer: !process.env.CI,
+    url: 'http://localhost:5055',
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 });
