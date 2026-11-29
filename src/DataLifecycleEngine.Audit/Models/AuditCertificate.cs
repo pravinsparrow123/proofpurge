@@ -36,4 +36,6 @@ public class AuditCertificate
     public string PayloadSha256Hash { get; set; } = string.Empty;
     public string DigitalSignature { get; set; } = string.Empty;
     public string SigningKeyId { get; set; } = "DLE-MASTER-KEY-01";
+    public string LicenseId { get; set; } = "UNLICENSED";
+    public string LicensedOrganization { get; set; } = "Community / Evaluation";
 }

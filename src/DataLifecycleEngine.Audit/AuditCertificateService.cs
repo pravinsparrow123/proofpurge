@@ -25,6 +25,8 @@ public class AuditCertificateService
     {
         string certId = $"CERT-{DateTime.UtcNow:yyyyMMdd}-{Guid.NewGuid():N}"[..22].ToUpperInvariant();
 
+        var license = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+
         var cert = new AuditCertificate
         {
             CertificateId = certId,
@@ -34,7 +36,9 @@ public class AuditCertificateService
             Operator = $"{Environment.UserName}@{Environment.MachineName}",
             DatabaseTarget = $"{config.TargetDatabase.Driver} ({config.TargetDatabase.ConnectionString.Split(';').FirstOrDefault() ?? "TargetDB"})",
             RetentionCutoff = policy.RetentionCutoff,
-            PurgeAction = policy.Action
+            PurgeAction = policy.Action,
+            LicenseId = license.LicenseId,
+            LicensedOrganization = license.Organization
         };
 
         var purgeDict = purgeResult?.TableResults?.ToDictionary(r => r.TableName, r => r.RowsPurged, StringComparer.OrdinalIgnoreCase) 

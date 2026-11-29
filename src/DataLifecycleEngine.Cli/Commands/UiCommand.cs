@@ -144,6 +144,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
 
         if (method == "GET" && path == "/api/status")
         {
+            var license = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
             var vitalsMonitor = CreateVitalsMonitor(config.TargetDatabase.Driver);
             var vitals = await vitalsMonitor.GetVitalsAsync(config.TargetDatabase.ConnectionString, ct);
             await WriteJsonAsync(ctx.Response, 200, new
@@ -156,6 +157,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 whereClause = policy.WhereClause ?? string.Empty,
                 maxBatchSize = config.SafetyThresholds.MaxBatchSize,
                 maxLogPercent = config.SafetyThresholds.MaxTransactionLogPercent,
+                license = new { license.IsValid, license.IsLicensed, license.IsGracePeriod, license.Plan, license.Organization, license.LicenseId, license.Message },
                 vitals
             });
             return;

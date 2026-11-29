@@ -79,6 +79,7 @@ public class PdfCertificateGenerator
                     c.Item().Text(t => { t.Span("Certificate ID: ").Bold(); t.Span(cert.CertificateId); });
                     c.Item().Text(t => { t.Span("Issued (UTC): ").Bold(); t.Span(cert.IssuedAtUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")); });
                     c.Item().Text(t => { t.Span("Operator: ").Bold(); t.Span(cert.Operator); });
+                    c.Item().Text(t => { t.Span("Licensed To: ").Bold(); t.Span($"{cert.LicensedOrganization} ({cert.LicenseId})"); });
                 });
 
                 row.RelativeItem().Column(c =>

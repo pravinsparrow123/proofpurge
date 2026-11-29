@@ -38,6 +38,13 @@ public class ArchiveCommand : AsyncCommand<ArchiveCommandSettings>
             return 1;
         }
 
+        var license = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+        if (!license.IsValid)
+        {
+            AnsiConsole.MarkupLine($"[red]License Error:[/] {Markup.Escape(license.Message)}");
+            return 1;
+        }
+
         var config = PolicyLoader.LoadFromFile(settings.ConfigPath);
         ICatalogInspector inspector = config.TargetDatabase.Driver.ToLowerInvariant() switch
         {

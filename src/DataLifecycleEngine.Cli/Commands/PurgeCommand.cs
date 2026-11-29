@@ -61,6 +61,17 @@ public class PurgeCommand : AsyncCommand<PurgeCommandSettings>
             return 1;
         }
 
+        var license = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+        if (!license.IsValid)
+        {
+            AnsiConsole.MarkupLine($"[red]License Error:[/] {Markup.Escape(license.Message)}");
+            return 1;
+        }
+        if (license.IsGracePeriod)
+        {
+            AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(license.Message)}[/]");
+        }
+
         RetentionConfiguration config;
         try
         {
