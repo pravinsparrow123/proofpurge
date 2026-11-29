@@ -235,12 +235,12 @@ internal static class CockpitHtml
           <input id="cfg-policy" data-testid="cfg-policy" type="text" />
         </div>
         <div class="field">
-          <label for="cfg-root">Root Table</label>
-          <input id="cfg-root" data-testid="cfg-root" type="text" />
+          <label for="cfg-root">Root Table (Auto-Loaded)</label>
+          <select id="cfg-root" data-testid="cfg-root" onchange="onRootTableChanged()"></select>
         </div>
         <div class="field">
-          <label for="cfg-datecol">Date / Timestamp Column</label>
-          <input id="cfg-datecol" data-testid="cfg-datecol" type="text" />
+          <label for="cfg-datecol">Date / Timestamp Column (Cascading)</label>
+          <select id="cfg-datecol" data-testid="cfg-datecol"></select>
         </div>
         <div class="field">
           <label for="cfg-cutoff">Retention Cutoff (e.g. 30d, 12m, 3y)</label>
@@ -259,7 +259,9 @@ internal static class CockpitHtml
           <input id="cfg-logpct" data-testid="cfg-logpct" type="number" min="10" max="95" step="0.5" />
         </div>
       </div>
+      <div style="margin-top:10px; font-size:12.5px; color:var(--muted);" data-testid="cfg-cascade-preview"></div>
       <div style="margin-top:14px; display:flex; align-items:center; gap:12px;">
+        <button class="btn-ghost btn-sm" data-testid="btn-load-schema" onclick="loadSchema()">↻ Load Tables from DB</button>
         <button class="btn-scan" data-testid="btn-save-config" onclick="saveConfig()">Save Rules</button>
         <span data-testid="config-save-msg" style="font-size:13px; color:#86efac;"></span>
       </div>
@@ -388,18 +390,82 @@ internal static class CockpitHtml
       }
     }
 
+    let schemaCache = { tables: [], columnsByTable: {}, foreignKeys: [] };
+
     async function loadConfig() {
       const res = await fetch('/api/config');
       const c = await res.json();
       document.getElementById('cfg-driver').value = c.driver;
       document.getElementById('cfg-conn').value = c.connectionString;
       document.getElementById('cfg-policy').value = c.policyName;
-      document.getElementById('cfg-root').value = c.rootTable;
-      document.getElementById('cfg-datecol').value = c.dateColumn;
       document.getElementById('cfg-cutoff').value = c.retentionCutoff;
       document.getElementById('cfg-where').value = c.whereClause || '';
       document.getElementById('cfg-batch').value = c.maxBatchSize;
       document.getElementById('cfg-logpct').value = c.maxLogPercent;
+
+      await loadSchema(c.rootTable, c.dateColumn);
+    }
+
+    async function loadSchema(preferredTable = null, preferredColumn = null) {
+      const driver = document.getElementById('cfg-driver').value;
+      const connectionString = document.getElementById('cfg-conn').value;
+      const rootSel = document.getElementById('cfg-root');
+      const colSel = document.getElementById('cfg-datecol');
+      const currentRoot = preferredTable || rootSel.value;
+      const currentCol = preferredColumn || colSel.value;
+
+      try {
+        const res = await fetch('/api/schema', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ driver, connectionString })
+        });
+        if (!res.ok) throw new Error('Schema fetch failed');
+        schemaCache = await res.json();
+
+        rootSel.innerHTML = schemaCache.tables.map(t => `<option value="${t}">${t}</option>`).join('');
+        if (currentRoot && schemaCache.tables.includes(currentRoot)) {
+          rootSel.value = currentRoot;
+        }
+        onRootTableChanged(currentCol);
+      } catch {
+        if (currentRoot) rootSel.innerHTML = `<option value="${currentRoot}">${currentRoot}</option>`;
+        if (currentCol) colSel.innerHTML = `<option value="${currentCol}">${currentCol}</option>`;
+      }
+    }
+
+    function onRootTableChanged(preferredColumn = null) {
+      const rootTable = document.getElementById('cfg-root').value;
+      const colSel = document.getElementById('cfg-datecol');
+      const cols = schemaCache.columnsByTable[rootTable] || [];
+
+      const sorted = [...cols].sort((a, b) => (b.isDateType ? 1 : 0) - (a.isDateType ? 1 : 0));
+      colSel.innerHTML = sorted.map(c =>
+        `<option value="${c.columnName}">${c.columnName} (${c.dataType})${c.isDateType ? ' ★ Date' : ''}</option>`
+      ).join('');
+
+      if (preferredColumn && cols.some(c => c.columnName === preferredColumn)) {
+        colSel.value = preferredColumn;
+      } else {
+        const firstDate = sorted.find(c => c.isDateType);
+        if (firstDate) colSel.value = firstDate.columnName;
+      }
+
+      const visited = new Set([rootTable]);
+      const links = [];
+      function walk(parent) {
+        for (const fk of schemaCache.foreignKeys) {
+          if (fk.parentTable.toLowerCase() === parent.toLowerCase() && !visited.has(fk.childTable)) {
+            visited.add(fk.childTable);
+            links.push(`${fk.childTable} (${fk.childColumn} → ${fk.parentTable})`);
+            walk(fk.childTable);
+          }
+        }
+      }
+      walk(rootTable);
+      document.querySelector('[data-testid="cfg-cascade-preview"]').innerHTML = links.length > 0
+        ? `<strong>Auto-Discovered Cascade Children:</strong> ${links.join(' · ')}`
+        : `<strong>Auto-Discovered Cascade Children:</strong> None (standalone table)`;
     }
 
     async function saveConfig() {

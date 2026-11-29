@@ -9,10 +9,21 @@ test.describe('ProofPurge End-to-End Lifecycle Demo', () => {
     await expect(page.getByTestId('driver-badge')).toHaveText('SQLSERVER');
     await expect(page.getByTestId('policy-name')).toHaveText('purge_inactive_accounts_and_orders');
 
-    // 2. Open Configure Rules panel & save retention settings
+    // 2. Open Configure Rules panel & verify cascading Table -> Date Column dropdowns
     await page.getByTestId('btn-toggle-setup').click();
     await expect(page.getByTestId('setup-section')).toBeVisible();
     await expect(page.getByTestId('cfg-root')).toHaveValue('Accounts');
+    await expect(page.getByTestId('cfg-datecol')).toHaveValue('LastActivityDate');
+    await expect(page.getByTestId('cfg-cascade-preview')).toContainText('Orders (AccountId → Accounts)');
+
+    // Switch Root Table to Orders and verify Date Column cascades to CreatedAt
+    await page.getByTestId('cfg-root').selectOption('Orders');
+    await expect(page.getByTestId('cfg-datecol')).toHaveValue('CreatedAt');
+    await expect(page.getByTestId('cfg-cascade-preview')).toContainText('OrderItems (OrderId → Orders)');
+
+    // Switch back to Accounts + LastActivityDate and save
+    await page.getByTestId('cfg-root').selectOption('Accounts');
+    await page.getByTestId('cfg-datecol').selectOption('LastActivityDate');
     await page.getByTestId('btn-save-config').click();
     await expect(page.getByTestId('config-save-msg')).toContainText('saved successfully');
 

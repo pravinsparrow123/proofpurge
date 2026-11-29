@@ -139,4 +139,38 @@ public class PostgresCatalogInspector : ICatalogInspector
         var result = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToInt64(result);
     }
+
+    public async Task<List<TableColumnInfo>> GetTableColumnsAsync(string connectionString, CancellationToken ct = default)
+    {
+        var cols = new List<TableColumnInfo>();
+        const string query = @"
+            SELECT 
+                table_name,
+                column_name,
+                data_type
+            FROM information_schema.columns
+            WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+            ORDER BY table_name, ordinal_position;";
+
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        await using var cmd = new NpgsqlCommand(query, conn);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+
+        while (await reader.ReadAsync(ct))
+        {
+            string dataType = reader.GetString(2);
+            cols.Add(new TableColumnInfo
+            {
+                TableName = reader.GetString(0),
+                ColumnName = reader.GetString(1),
+                DataType = dataType,
+                IsDateType = dataType.Contains("date", StringComparison.OrdinalIgnoreCase)
+                          || dataType.Contains("time", StringComparison.OrdinalIgnoreCase)
+            });
+        }
+
+        return cols;
+    }
 }

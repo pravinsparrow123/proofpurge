@@ -173,5 +173,41 @@ public class SqlServerCatalogInspector : ICatalogInspector
     {
         return identifier.Replace("]", "]]");
     }
+
+    public async Task<List<TableColumnInfo>> GetTableColumnsAsync(string connectionString, CancellationToken ct = default)
+    {
+        var cols = new List<TableColumnInfo>();
+        const string query = @"
+            SELECT 
+                t.name AS TableName,
+                c.name AS ColumnName,
+                ty.name AS DataType
+            FROM sys.columns c
+            INNER JOIN sys.tables t ON c.object_id = t.object_id
+            INNER JOIN sys.types ty ON c.user_type_id = ty.user_type_id
+            WHERE t.is_ms_shipped = 0
+            ORDER BY t.name, c.column_id;";
+
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        await using var cmd = new SqlCommand(query, conn);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+
+        while (await reader.ReadAsync(ct))
+        {
+            string dataType = reader.GetString(2);
+            cols.Add(new TableColumnInfo
+            {
+                TableName = reader.GetString(0),
+                ColumnName = reader.GetString(1),
+                DataType = dataType,
+                IsDateType = dataType.Contains("date", StringComparison.OrdinalIgnoreCase)
+                          || dataType.Contains("time", StringComparison.OrdinalIgnoreCase)
+            });
+        }
+
+        return cols;
+    }
 }
 

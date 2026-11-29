@@ -183,6 +183,37 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             return;
         }
 
+        if (method == "POST" && path == "/api/schema")
+        {
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+            string driver = doc.RootElement.TryGetProperty("driver", out var d) && !string.IsNullOrWhiteSpace(d.GetString())
+                ? d.GetString()!
+                : config.TargetDatabase.Driver;
+            string connStr = doc.RootElement.TryGetProperty("connectionString", out var cs) && !string.IsNullOrWhiteSpace(cs.GetString())
+                ? cs.GetString()!
+                : config.TargetDatabase.ConnectionString;
+
+            var inspector = CreateInspector(driver);
+            var tables = await inspector.GetTablesAsync(connStr, ct);
+            var columns = await inspector.GetTableColumnsAsync(connStr, ct);
+            var fks = await inspector.GetForeignKeysAsync(connStr, ct);
+
+            var columnsByTable = columns
+                .GroupBy(c => c.TableName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(c => new { c.ColumnName, c.DataType, c.IsDateType }).ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+
+            await WriteJsonAsync(ctx.Response, 200, new
+            {
+                tables = tables.Select(t => t.TableName).OrderBy(n => n).ToList(),
+                columnsByTable,
+                foreignKeys = fks.Select(f => new { f.ChildTable, f.ChildColumn, f.ParentTable, f.ParentColumn }).ToList()
+            });
+            return;
+        }
+
         if (method == "POST" && path == "/api/config")
         {
             using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
@@ -208,6 +239,19 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 policy.RetentionCutoff = rc.GetString()!;
             if (root.TryGetProperty("whereClause", out var wc))
                 policy.WhereClause = wc.GetString() ?? string.Empty;
+
+            // Auto-sync cascade_children from live foreign keys for the chosen rootTable
+            try
+            {
+                var inspector = CreateInspector(config.TargetDatabase.Driver);
+                var fks = await inspector.GetForeignKeysAsync(config.TargetDatabase.ConnectionString, ct);
+                var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { policy.RootTable };
+                policy.CascadeChildren = BuildCascadeChildren(policy.RootTable, fks, visited);
+            }
+            catch
+            {
+                // Keep existing cascade_children if DB is temporarily unreachable
+            }
 
             PolicyLoader.SaveToFile(configPath, config);
             await WriteJsonAsync(ctx.Response, 200, new { saved = true, message = "Retention rules saved successfully." });
@@ -514,6 +558,32 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             "postgres" or "postgresql" or "npgsql" => new PostgresVitalsMonitor(),
             _ => new SqlServerVitalsMonitor()
         };
+
+    private static List<CascadeChild> BuildCascadeChildren(
+        string parentTable,
+        List<ForeignKeyInfo> allFks,
+        HashSet<string> visited)
+    {
+        var children = allFks
+            .Where(fk => string.Equals(fk.ParentTable, parentTable, StringComparison.OrdinalIgnoreCase)
+                      && !visited.Contains(fk.ChildTable))
+            .GroupBy(fk => fk.ChildTable, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+
+        var result = new List<CascadeChild>();
+        foreach (var fk in children)
+        {
+            visited.Add(fk.ChildTable);
+            result.Add(new CascadeChild
+            {
+                Table = fk.ChildTable,
+                ForeignKey = fk.ChildColumn,
+                Children = BuildCascadeChildren(fk.ChildTable, allFks, visited)
+            });
+        }
+        return result;
+    }
 
     private static HashSet<string> CollectInvolvedTables(RetentionPolicy policy)
     {
