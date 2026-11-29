@@ -7,6 +7,9 @@ BEGIN
 END
 GO
 
+ALTER DATABASE LifecycleDemo SET RECOVERY SIMPLE;
+GO
+
 USE LifecycleDemo;
 GO
 
@@ -146,5 +149,9 @@ SELECT
     CONCAT('TRK-', Id),
     CreatedAt
 FROM dbo.Orders;
+GO
+
+CHECKPOINT;
+DBCC SHRINKFILE (2, 16);
 GO
 

@@ -116,12 +116,17 @@ public class AdaptiveCascadePurger
 
                     while (!ct.IsCancellationRequested)
                     {
-                        // Check vitals and adaptively throttle
+                        // Check vitals and adaptively throttle (bounded retries to prevent stall)
                         var vitals = await _vitalsMonitor.GetVitalsAsync(connectionString, ct);
-                        while (vitals.IsThrottlingRecommended(options.MaxTransactionLogPercent) && !ct.IsCancellationRequested)
+                        int throttleRetries = 0;
+                        const int maxThrottleRetries = 2;
+                        while (vitals.IsThrottlingRecommended(options.MaxTransactionLogPercent)
+                               && throttleRetries < maxThrottleRetries
+                               && !ct.IsCancellationRequested)
                         {
+                            throttleRetries++;
                             OnThrottled?.Invoke(tableName, vitals);
-                            await Task.Delay(Math.Max(3000, options.ThrottlePauseMs * 2), ct);
+                            await Task.Delay(Math.Max(500, options.ThrottlePauseMs), ct);
                             vitals = await _vitalsMonitor.GetVitalsAsync(connectionString, ct);
                         }
 

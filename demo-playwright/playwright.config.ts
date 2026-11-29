@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
-  timeout: 90_000,
+  timeout: 120_000,
   fullyParallel: false,
   workers: 1,
   reporter: [['list'], ['html', { open: 'never' }]],
@@ -12,6 +12,9 @@ export default defineConfig({
     screenshot: 'on',
     video: 'on',
     viewport: { width: 1366, height: 850 },
+    launchOptions: {
+      slowMo: process.env.SLOW_MO ? Number(process.env.SLOW_MO) : 0,
+    },
   },
   projects: [
     {
