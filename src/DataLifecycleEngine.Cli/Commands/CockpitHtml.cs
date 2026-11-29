@@ -8,7 +8,7 @@ internal static class CockpitHtml
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ProofPurge Cockpit — Enterprise Data Lifecycle &amp; Safe Purge</title>
+  <title>ProofPurge Cockpit — Guided Data Lifecycle Wizard</title>
   <style>
     :root {
       --bg: #0b1120;
@@ -33,67 +33,90 @@ internal static class CockpitHtml
     header {
       background: #0f172a;
       border-bottom: 1px solid var(--panel-border);
-      padding: 16px 28px;
+      padding: 14px 28px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
       gap: 12px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; }
     .brand h1 { margin: 0; font-size: 20px; letter-spacing: 0.3px; }
     .badge {
-      font-size: 12px;
-      padding: 3px 10px;
+      font-size: 11px;
+      padding: 3px 9px;
       border-radius: 999px;
       background: rgba(56, 189, 248, 0.15);
       color: var(--accent);
       border: 1px solid rgba(56, 189, 248, 0.35);
       font-weight: 600;
     }
-    .container { max-width: 1200px; margin: 24px auto; padding: 0 20px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .container { max-width: 1100px; margin: 24px auto; padding: 0 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 20px; }
     .card {
       background: var(--panel);
       border: 1px solid var(--panel-border);
       border-radius: 10px;
-      padding: 16px;
+      padding: 14px 16px;
     }
-    .card-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
-    .card-value { font-size: 22px; font-weight: 700; margin-top: 4px; }
-    .guide-box {
-      background: linear-gradient(135deg, rgba(56,189,248,0.08), rgba(168,85,247,0.08));
-      border: 1px solid rgba(56,189,248,0.28);
-      border-radius: 10px;
-      padding: 16px 18px;
-      margin-bottom: 18px;
-    }
-    .guide-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .guide-steps {
+    .card-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    .card-value { font-size: 18px; font-weight: 700; margin-top: 4px; }
+
+    /* Stepper */
+    .stepper {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-      gap: 10px;
-      margin-top: 12px;
-    }
-    .guide-step {
-      background: rgba(15, 23, 42, 0.75);
-      border: 1px solid var(--panel-border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      font-size: 12.5px;
-    }
-    .guide-step strong { color: var(--accent); display: block; margin-bottom: 2px; }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
       margin-bottom: 18px;
     }
+    .step-tab {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--muted);
+      transition: all 0.15s ease;
+    }
+    .step-tab:hover { border-color: #334155; color: var(--text); }
+    .step-tab.active {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+      color: var(--text);
+    }
+    .step-tab.done {
+      border-color: rgba(34, 197, 94, 0.45);
+      color: #86efac;
+    }
+    .step-num { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; opacity: 0.85; display: block; }
+    .step-title { font-size: 13.5px; font-weight: 700; }
+
+    /* Wizard Card */
+    .wizard-card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 20px;
+    }
+    .wizard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+    .wizard-head h2 { margin: 0 0 4px 0; font-size: 18px; color: var(--accent); }
+    .wizard-desc { font-size: 13.5px; color: var(--muted); margin: 0; }
+    .wizard-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--panel-border);
+    }
+
     button, .btn-link {
       border: none;
       border-radius: 8px;
       padding: 10px 16px;
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
       color: #0b1120;
@@ -105,7 +128,7 @@ internal static class CockpitHtml
     }
     button:hover, .btn-link:hover { opacity: 0.92; }
     button:active { transform: translateY(1px); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-sm { padding: 6px 12px; font-size: 12.5px; border-radius: 6px; }
     .btn-ghost { background: #1e293b; color: var(--text); border: 1px solid #334155; }
     .btn-scan { background: var(--accent); }
@@ -115,30 +138,8 @@ internal static class CockpitHtml
     .btn-certify { background: #c084fc; }
     .btn-verify { background: var(--green); }
     .btn-restore { background: #60a5fa; }
-    .section {
-      background: var(--panel);
-      border: 1px solid var(--panel-border);
-      border-radius: 10px;
-      padding: 18px;
-      margin-bottom: 18px;
-    }
-    .section-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-    .section h2 { margin: 0; font-size: 16px; color: var(--accent); }
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-    }
-    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
-    .field input, .field select {
-      width: 100%;
-      padding: 8px 10px;
-      border-radius: 6px;
-      border: 1px solid #334155;
-      background: #0f172a;
-      color: var(--text);
-      font-size: 13px;
-    }
+    .btn-danger { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+
     .dag-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
     .dag-node {
       padding: 6px 12px;
@@ -150,9 +151,11 @@ internal static class CockpitHtml
     }
     .dag-node.root { border-color: #fb7185; color: #fda4af; }
     .dag-arrow { color: var(--muted); font-weight: 700; }
+
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--panel-border); }
     th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+
     .warn-box {
       margin-top: 12px;
       padding: 10px 14px;
@@ -181,6 +184,64 @@ internal static class CockpitHtml
       background: rgba(34, 197, 94, 0.18);
       color: #4ade80;
     }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 100;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid #334155;
+      border-radius: 12px;
+      width: 100%;
+      max-width: 820px;
+      max-height: 88vh;
+      overflow-y: auto;
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--panel-border);
+    }
+    .modal-head h2 { margin: 0; font-size: 17px; color: var(--accent); }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    .field input, .field select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: var(--text);
+      font-size: 13px;
+    }
+    .help-item {
+      background: #0f172a;
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      font-size: 13px;
+    }
+    .help-item strong { color: var(--accent); display: block; margin-bottom: 2px; }
   </style>
 </head>
 <body>
@@ -188,35 +249,240 @@ internal static class CockpitHtml
     <div class="brand">
       <h1>ProofPurge Cockpit</h1>
       <span class="badge" data-testid="driver-badge">Loading...</span>
+      <span class="badge" style="background:rgba(168,85,247,0.15); color:#d8b4fe; border-color:rgba(168,85,247,0.35);" data-testid="license-badge">Community</span>
     </div>
-    <div style="display:flex; align-items:center; gap:12px;">
-      <span style="font-size: 13px; color: var(--muted);" data-testid="policy-subtitle">Loading policy...</span>
-      <button class="btn-ghost btn-sm" data-testid="btn-toggle-setup" onclick="toggleSetup()">⚙ Configure Rules</button>
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <button class="btn-ghost btn-sm" data-testid="btn-help" onclick="openModal('help-modal')">? Help</button>
+      <button class="btn-ghost btn-sm" data-testid="btn-policies-modal" onclick="openPoliciesModal()">📋 All Policies (<span data-testid="policy-count">1</span>)</button>
+      <button class="btn-ghost btn-sm" data-testid="btn-toggle-setup" onclick="openSetupModal()">⚙ Configure Rules</button>
     </div>
   </header>
 
   <main class="container">
-    <div class="guide-box" data-testid="user-guide-box">
-      <div class="guide-header">
-        <div>
-          <strong style="font-size:15px;">How to Use ProofPurge (No CLI Required)</strong>
-          <div style="font-size:12.5px; color:var(--muted);">Follow these steps to safely archive, purge, restore, or certify old database records with zero downtime.</div>
+    <!-- Compact Status Strip -->
+    <div class="grid">
+      <div class="card">
+        <div class="card-label">Active Policy</div>
+        <div style="margin-top:6px;">
+          <select id="policy-select" data-testid="policy-select" onchange="selectPolicy()" style="width:100%; padding:6px 8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:var(--text); font-size:13.5px; font-weight:600;"></select>
         </div>
-        <button class="btn-ghost btn-sm" data-testid="btn-toggle-guide" onclick="toggleGuide()">Hide Guide</button>
+        <div style="display:none;" data-testid="policy-name">—</div>
       </div>
-      <div class="guide-steps" id="guide-steps">
-        <div class="guide-step"><strong>Step 1 · Configure</strong>Click <em>Configure Rules</em> to pick your DB, table, age cutoff (e.g. <code>3y</code>), and filter.</div>
-        <div class="guide-step"><strong>Step 2 · Scan (Safe)</strong>Read-only check of foreign keys, missing indexes, and exact rows matching your rule.</div>
-        <div class="guide-step"><strong>Step 3 · Archive</strong>Copies old rows into compressed Parquet files (~85% smaller) with SHA-256 hashes.</div>
-        <div class="guide-step"><strong>Step 4 · Dry-Run &amp; Purge</strong>Simulate first, then delete in 2,000-row micro-batches while guarding log space.</div>
-        <div class="guide-step"><strong>Step 5 · Restore / Certify</strong>Restore any Parquet backup in 1 click, or issue a signed PDF audit certificate.</div>
+      <div class="card">
+        <div class="card-label">Root Table &amp; Cutoff</div>
+        <div class="card-value" style="font-size: 15px;" data-testid="policy-rule">—</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Transaction Log Usage</div>
+        <div class="card-value" data-testid="log-usage">—</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Wizard Status</div>
+        <div class="card-value" style="font-size: 15px;" data-testid="run-status">Ready</div>
       </div>
     </div>
 
-    <section class="section" data-testid="setup-section" style="display:none;">
-      <div class="section-head">
-        <h2>Retention Policy &amp; Database Setup</h2>
-        <span style="font-size:12px; color:var(--muted);">Changes are saved directly to your YAML config</span>
+    <!-- 5-Step Guided Wizard Bar -->
+    <div class="stepper">
+      <button class="step-tab active" data-testid="step-tab-1" onclick="goToStep(1)">
+        <span class="step-num">Step 1</span>
+        <span class="step-title">Scan &amp; Preview</span>
+      </button>
+      <button class="step-tab" data-testid="step-tab-2" onclick="goToStep(2)">
+        <span class="step-num">Step 2</span>
+        <span class="step-title">Archive Backup</span>
+      </button>
+      <button class="step-tab" data-testid="step-tab-3" onclick="goToStep(3)">
+        <span class="step-num">Step 3</span>
+        <span class="step-title">Dry-Run Test</span>
+      </button>
+      <button class="step-tab" data-testid="step-tab-4" onclick="goToStep(4)">
+        <span class="step-num">Step 4</span>
+        <span class="step-title">Live Safe Purge</span>
+      </button>
+      <button class="step-tab" data-testid="step-tab-5" onclick="goToStep(5)">
+        <span class="step-num">Step 5</span>
+        <span class="step-title">Certify &amp; Restore</span>
+      </button>
+    </div>
+
+    <!-- STEP 1: SCAN -->
+    <section class="wizard-card" data-testid="wizard-step-1">
+      <div class="wizard-head">
+        <div>
+          <h2>Step 1 — Scan Catalog &amp; Preview Impact</h2>
+          <p class="wizard-desc">100% read-only check. Finds connected child tables, safe deletion order, missing indexes, and exact row counts.</p>
+        </div>
+        <button class="btn-scan" data-testid="btn-scan" onclick="runScan()">Run Safety Scan</button>
+      </div>
+      <div data-testid="scan-section" style="display:none;">
+        <div class="dag-flow" data-testid="dag-flow"></div>
+        <table>
+          <thead><tr><th>Table</th><th>Est. Rows</th><th>Size (MB)</th><th>Candidate Purge Rows</th></tr></thead>
+          <tbody data-testid="scan-table-body"></tbody>
+        </table>
+        <div data-testid="scan-warnings"></div>
+      </div>
+      <div class="wizard-footer">
+        <span style="font-size:12.5px; color:var(--muted);">Need to change table or cutoff? Click <strong>⚙ Configure Rules</strong> above.</span>
+        <button class="btn-ghost" data-testid="btn-next-1" onclick="goToStep(2)">Next: Archive Backup →</button>
+      </div>
+    </section>
+
+    <!-- STEP 2: ARCHIVE -->
+    <section class="wizard-card" data-testid="wizard-step-2" style="display:none;">
+      <div class="wizard-head">
+        <div>
+          <h2>Step 2 — Archive Old Rows to Parquet Backup</h2>
+          <p class="wizard-desc">Saves all matching rows into compressed Parquet files (~85% smaller) with SHA-256 checksums before anything is deleted.</p>
+        </div>
+        <button class="btn-archive" data-testid="btn-archive" onclick="runArchive()">Create Parquet Archive</button>
+      </div>
+      <div data-testid="archive-section" style="display:none;">
+        <table>
+          <thead><tr><th>Table</th><th>Rows</th><th>Compression</th><th>File</th><th>SHA-256 Checksum</th></tr></thead>
+          <tbody data-testid="archive-table-body"></tbody>
+        </table>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" onclick="goToStep(1)">← Back: Scan</button>
+        <button class="btn-ghost" data-testid="btn-next-2" onclick="goToStep(3)">Next: Dry-Run Test →</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: DRY-RUN -->
+    <section class="wizard-card" data-testid="wizard-step-3" style="display:none;">
+      <div class="wizard-head">
+        <div>
+          <h2>Step 3 — Simulate Purge (Dry-Run)</h2>
+          <p class="wizard-desc">Simulates the cascade deletion pipeline and verifies exact row counts without modifying or deleting any database rows.</p>
+        </div>
+        <button class="btn-dry" data-testid="btn-dry-run" onclick="runPurge(true)">Run Dry-Run Simulation</button>
+      </div>
+      <div data-testid="dryrun-section" style="display:none;">
+        <div class="ok-box" data-testid="dryrun-summary"></div>
+        <table style="margin-top: 12px;">
+          <thead><tr><th>Table</th><th>Status</th><th>Simulated Rows</th><th>Duration</th></tr></thead>
+          <tbody data-testid="dryrun-table-body"></tbody>
+        </table>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" onclick="goToStep(2)">← Back: Archive</button>
+        <button class="btn-ghost" data-testid="btn-next-3" onclick="goToStep(4)">Next: Live Safe Purge →</button>
+      </div>
+    </section>
+
+    <!-- STEP 4: LIVE PURGE -->
+    <section class="wizard-card" data-testid="wizard-step-4" style="display:none;">
+      <div class="wizard-head">
+        <div>
+          <h2>Step 4 — Execute Live Zero-Lock Purge</h2>
+          <p class="wizard-desc">Deletes in 2,000-row micro-batches while monitoring transaction log space. If you skipped Step 2, ProofPurge auto-archives to Parquet first.</p>
+        </div>
+        <button class="btn-live" data-testid="btn-live-purge" onclick="runPurge(false)">Execute Live Purge</button>
+      </div>
+      <div data-testid="purge-section" style="display:none;">
+        <div class="ok-box" data-testid="purge-summary"></div>
+        <table style="margin-top: 12px;">
+          <thead><tr><th>Table</th><th>Status</th><th>Rows Purged</th><th>Duration</th></tr></thead>
+          <tbody data-testid="purge-table-body"></tbody>
+        </table>
+      </div>
+      <div class="wizard-footer">
+        <button class="btn-ghost" onclick="goToStep(3)">← Back: Dry-Run</button>
+        <button class="btn-ghost" data-testid="btn-next-4" onclick="goToStep(5)">Next: Certify &amp; Restore →</button>
+      </div>
+    </section>
+
+    <!-- STEP 5: CERTIFY & RESTORE -->
+    <section class="wizard-card" data-testid="wizard-step-5" style="display:none;">
+      <div class="wizard-head">
+        <div>
+          <h2>Step 5 — Compliance Certificate &amp; 1-Click Restore</h2>
+          <p class="wizard-desc">Issue a tamper-proof GDPR/DPDP PDF certificate, verify file integrity, or restore only deleted rows back from Parquet.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn-certify" data-testid="btn-certify" onclick="runCertify()">Issue Certificate</button>
+          <button class="btn-verify" data-testid="btn-verify" onclick="runVerify()" disabled>Verify Authenticity</button>
+          <button class="btn-restore" data-testid="btn-restore-all" onclick="restoreAllDeleted()">↻ Restore All Deleted Data</button>
+        </div>
+      </div>
+
+      <div data-testid="cert-section" style="display:none; margin-bottom:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="color:var(--accent);">Signed Compliance Certificate</strong>
+          <a class="btn-link btn-ghost btn-sm" data-testid="btn-download-pdf" href="#" target="_blank" style="display:none;">Download PDF Certificate</a>
+        </div>
+        <div class="card" style="background: #0f172a;">
+          <div><strong>Certificate ID:</strong> <span data-testid="cert-id">—</span></div>
+          <div><strong>Issued UTC:</strong> <span data-testid="cert-issued">—</span></div>
+          <div><strong>Rows Archived / Purged:</strong> <span data-testid="cert-counts">—</span></div>
+          <div><strong>Payload SHA-256:</strong> <span class="mono" data-testid="cert-hash">—</span></div>
+          <div><strong>HMAC-SHA256 Signature:</strong> <span class="mono" data-testid="cert-sig">—</span></div>
+          <div><strong>PDF Report:</strong> <span class="mono" data-testid="cert-pdf">—</span></div>
+        </div>
+        <div data-testid="verify-result"></div>
+      </div>
+
+      <div data-testid="restore-section">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="color:var(--accent);">Parquet Snapshots (1-Click Per-Table Restore)</strong>
+          <button class="btn-ghost btn-sm" data-testid="btn-refresh-archives" onclick="loadArchives()">Refresh</button>
+        </div>
+        <table>
+          <thead><tr><th>Table</th><th>Archive File</th><th>Size</th><th>Created (UTC)</th><th>Action</th></tr></thead>
+          <tbody data-testid="restore-table-body">
+            <tr><td colspan="5" style="color:var(--muted);">No Parquet archives yet.</td></tr>
+          </tbody>
+        </table>
+        <div data-testid="restore-result"></div>
+      </div>
+
+      <div class="wizard-footer">
+        <button class="btn-ghost" onclick="goToStep(4)">← Back: Live Purge</button>
+        <button class="btn-ghost" onclick="goToStep(1)">↻ Start New Cycle</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL 1: HELP & HOW-TO GUIDE -->
+  <div class="modal-backdrop" id="help-modal" data-testid="help-modal" onclick="if(event.target===this) closeModal('help-modal')">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>How to Use ProofPurge (Quick Guide)</h2>
+        <button class="btn-ghost btn-sm" data-testid="btn-close-help" onclick="closeModal('help-modal')">✕ Close</button>
+      </div>
+      <div class="help-item"><strong>1. Configure Rules &amp; Policies</strong>Click <em>⚙ Configure Rules</em> to pick your database, Root Table, and Date Column from dropdowns. Click <em>📋 All Policies</em> to manage multiple retention rules.</div>
+      <div class="help-item"><strong>2. Scan &amp; Preview (Read-Only)</strong>Step 1 inspects foreign keys, warns about missing indexes, and counts how many rows match your rule — without changing anything.</div>
+      <div class="help-item"><strong>3. Archive Before Deleting (Safety Net)</strong>Step 2 copies old rows into compressed Parquet files (~85% smaller) with SHA-256 hashes. If you skip Step 2, Step 4 automatically archives first!</div>
+      <div class="help-item"><strong>4. Zero-Lock Micro-Batch Purge</strong>Step 4 deletes 2,000 rows at a time while watching transaction log usage so your live application stays fast and unblocked.</div>
+      <div class="help-item"><strong>5. Certify &amp; 1-Click Restore</strong>Step 5 generates a signed GDPR/DPDP compliance PDF. Need data back? Click <em>↻ Restore All Deleted Data</em> to restore only missing rows in Parent → Child order.</div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: ALL POLICIES MANAGER -->
+  <div class="modal-backdrop" id="policies-modal" data-testid="policies-modal" onclick="if(event.target===this) closeModal('policies-modal')">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>All Retention Policies</h2>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-scan btn-sm" data-testid="btn-add-policy" onclick="addPolicy()">+ New Policy</button>
+          <button class="btn-ghost btn-sm" data-testid="btn-close-policies" onclick="closeModal('policies-modal')">✕ Close</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Policy Name</th><th>Root Table</th><th>Date Column</th><th>Cutoff</th><th>Filter</th><th>Actions</th></tr></thead>
+        <tbody data-testid="policies-table-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- MODAL 3: CONFIGURE RULES (CASCADING DROPDOWNS) -->
+  <div class="modal-backdrop" id="setup-modal" data-testid="setup-section" onclick="if(event.target===this) closeModal('setup-modal')">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Configure Retention Rules</h2>
+        <button class="btn-ghost btn-sm" data-testid="btn-close-setup" onclick="closeModal('setup-modal')">✕ Close</button>
       </div>
       <div class="form-grid">
         <div class="field">
@@ -259,147 +525,107 @@ internal static class CockpitHtml
           <input id="cfg-logpct" data-testid="cfg-logpct" type="number" min="10" max="95" step="0.5" />
         </div>
       </div>
-      <div style="margin-top:10px; font-size:12.5px; color:var(--muted);" data-testid="cfg-cascade-preview"></div>
-      <div style="margin-top:14px; display:flex; align-items:center; gap:12px;">
+      <div style="margin-top:12px; font-size:12.5px; color:var(--muted);" data-testid="cfg-cascade-preview"></div>
+      <div style="margin-top:16px; display:flex; align-items:center; gap:10px;">
         <button class="btn-ghost btn-sm" data-testid="btn-load-schema" onclick="loadSchema()">↻ Load Tables from DB</button>
         <button class="btn-scan" data-testid="btn-save-config" onclick="saveConfig()">Save Rules</button>
         <span data-testid="config-save-msg" style="font-size:13px; color:#86efac;"></span>
       </div>
-    </section>
-
-    <div class="grid">
-      <div class="card">
-        <div class="card-label" style="display:flex; justify-content:space-between; align-items:center;">
-          <span>Active Policy</span>
-          <button class="btn-ghost btn-sm" style="padding:2px 8px; font-size:11px;" data-testid="btn-add-policy" onclick="addPolicy()">+ New Policy</button>
-        </div>
-        <div style="margin-top:6px;">
-          <select id="policy-select" data-testid="policy-select" onchange="selectPolicy()" style="width:100%; padding:6px 8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:var(--text); font-size:14px; font-weight:600;"></select>
-        </div>
-        <div class="card-value" style="font-size: 12px; color: var(--muted); display:none;" data-testid="policy-name">—</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Root Table &amp; Cutoff</div>
-        <div class="card-value" style="font-size: 16px;" data-testid="policy-rule">—</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Transaction Log Usage</div>
-        <div class="card-value" data-testid="log-usage">—</div>
-      </div>
-      <div class="card">
-        <div class="card-label">Last Run Status</div>
-        <div class="card-value" style="font-size: 16px;" data-testid="run-status">Ready</div>
-      </div>
     </div>
-
-    <div class="actions">
-      <button class="btn-scan" data-testid="btn-scan" onclick="runScan()">1. Scan Catalog &amp; DAG</button>
-      <button class="btn-archive" data-testid="btn-archive" onclick="runArchive()">2. Archive to Parquet</button>
-      <button class="btn-dry" data-testid="btn-dry-run" onclick="runPurge(true)">3. Dry-Run Purge</button>
-      <button class="btn-live" data-testid="btn-live-purge" onclick="runPurge(false)">4. Live Zero-Lock Purge</button>
-      <button class="btn-certify" data-testid="btn-certify" onclick="runCertify()">5. Issue Certificate</button>
-      <button class="btn-verify" data-testid="btn-verify" onclick="runVerify()" disabled>6. Verify Authenticity</button>
-    </div>
-
-    <section class="section" data-testid="scan-section" style="display:none;">
-      <div class="section-head">
-        <h2>Phase 1 — Foreign-Key DAG &amp; Candidate Scan</h2>
-      </div>
-      <div class="dag-flow" data-testid="dag-flow"></div>
-      <table>
-        <thead>
-          <tr><th>Table</th><th>Est. Rows</th><th>Size (MB)</th><th>Candidate Purge Rows</th></tr>
-        </thead>
-        <tbody data-testid="scan-table-body"></tbody>
-      </table>
-      <div data-testid="scan-warnings"></div>
-    </section>
-
-    <section class="section" data-testid="archive-section" style="display:none;">
-      <div class="section-head">
-        <h2>Phase 2 — Cold Apache Parquet Archives</h2>
-      </div>
-      <table>
-        <thead>
-          <tr><th>Table</th><th>Rows</th><th>Compression</th><th>File</th><th>SHA-256 Checksum</th></tr>
-        </thead>
-        <tbody data-testid="archive-table-body"></tbody>
-      </table>
-    </section>
-
-    <section class="section" data-testid="purge-section" style="display:none;">
-      <div class="section-head">
-        <h2>Phase 3 — Adaptive Zero-Lock Purge Sentinel</h2>
-      </div>
-      <div class="ok-box" data-testid="purge-summary"></div>
-      <table style="margin-top: 12px;">
-        <thead>
-          <tr><th>Table</th><th>Status</th><th>Rows Purged</th><th>Duration</th></tr>
-        </thead>
-        <tbody data-testid="purge-table-body"></tbody>
-      </table>
-    </section>
-
-    <section class="section" data-testid="restore-section">
-      <div class="section-head">
-        <h2>1-Click Archive Browser &amp; Reverse Restore</h2>
-        <div style="display:flex; gap:8px;">
-          <button class="btn-restore btn-sm" data-testid="btn-restore-all" onclick="restoreAllDeleted()">↻ Restore All Deleted Data</button>
-          <button class="btn-ghost btn-sm" data-testid="btn-refresh-archives" onclick="loadArchives()">Refresh Archives</button>
-        </div>
-      </div>
-      <div style="font-size:12.5px; color:var(--muted); margin-bottom:10px;">
-        Restore any archived Parquet snapshot directly back into your database with original IDs preserved (restore parent tables before child tables if foreign keys exist).
-      </div>
-      <table>
-        <thead>
-          <tr><th>Table</th><th>Archive File</th><th>Size</th><th>Created (UTC)</th><th>Action</th></tr>
-        </thead>
-        <tbody data-testid="restore-table-body">
-          <tr><td colspan="5" style="color:var(--muted);">Loading archives...</td></tr>
-        </tbody>
-      </table>
-      <div data-testid="restore-result"></div>
-    </section>
-
-    <section class="section" data-testid="cert-section" style="display:none;">
-      <div class="section-head">
-        <h2>Phase 4 — Cryptographic Compliance Certificate &amp; Verification</h2>
-        <a class="btn-link btn-ghost btn-sm" data-testid="btn-download-pdf" href="#" target="_blank" style="display:none;">Download PDF Certificate</a>
-      </div>
-      <div class="card" style="background: #0f172a;">
-        <div><strong>Certificate ID:</strong> <span data-testid="cert-id">—</span></div>
-        <div><strong>Issued UTC:</strong> <span data-testid="cert-issued">—</span></div>
-        <div><strong>Rows Archived / Purged:</strong> <span data-testid="cert-counts">—</span></div>
-        <div><strong>Payload SHA-256:</strong> <span class="mono" data-testid="cert-hash">—</span></div>
-        <div><strong>HMAC-SHA256 Signature:</strong> <span class="mono" data-testid="cert-sig">—</span></div>
-        <div><strong>PDF Report:</strong> <span class="mono" data-testid="cert-pdf">—</span></div>
-      </div>
-      <div data-testid="verify-result"></div>
-    </section>
-  </main>
+  </div>
 
   <script>
+    let currentStep = 1;
     let latestCertJsonPath = null;
-
-    function toggleGuide() {
-      const el = document.getElementById('guide-steps');
-      const btn = document.querySelector('[data-testid="btn-toggle-guide"]');
-      const hidden = el.style.display === 'none';
-      el.style.display = hidden ? 'grid' : 'none';
-      btn.textContent = hidden ? 'Hide Guide' : 'Show Guide';
-    }
-
-    async function toggleSetup() {
-      const sec = document.querySelector('[data-testid="setup-section"]');
-      const opening = sec.style.display === 'none';
-      sec.style.display = opening ? 'block' : 'none';
-      if (opening) {
-        await loadConfig();
-      }
-    }
-
     let schemaCache = { tables: [], columnsByTable: {}, foreignKeys: [] };
+    let statusCache = null;
+
+    function goToStep(step) {
+      currentStep = step;
+      for (let i = 1; i <= 5; i++) {
+        document.querySelector(`[data-testid="wizard-step-${i}"]`).style.display = (i === step) ? 'block' : 'none';
+        const tab = document.querySelector(`[data-testid="step-tab-${i}"]`);
+        tab.classList.toggle('active', i === step);
+      }
+      if (step === 5) loadArchives();
+    }
+
+    function markStepDone(step) {
+      document.querySelector(`[data-testid="step-tab-${step}"]`).classList.add('done');
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    async function openSetupModal() {
+      document.querySelector('[data-testid="config-save-msg"]').textContent = '';
+      openModal('setup-modal');
+      await loadConfig();
+    }
+
+    async function openPoliciesModal() {
+      await loadStatus();
+      renderPoliciesModal();
+      openModal('policies-modal');
+    }
+
+    function renderPoliciesModal() {
+      const policies = (statusCache && statusCache.policies) || [];
+      const activeIdx = statusCache ? statusCache.activePolicyIndex : 0;
+      document.querySelector('[data-testid="policies-table-body"]').innerHTML = policies.map(p =>
+        `<tr>
+          <td><strong>${p.name}</strong> ${p.index === activeIdx ? '<span class="status-pill">ACTIVE</span>' : ''}</td>
+          <td>${p.rootTable}</td>
+          <td>${p.dateColumn || '—'}</td>
+          <td>${p.retentionCutoff}</td>
+          <td class="mono">${p.whereClause || '—'}</td>
+          <td style="display:flex; gap:6px;">
+            <button class="btn-scan btn-sm" data-testid="btn-switch-policy-${p.index}" onclick="switchPolicyFromModal(${p.index})">Select</button>
+            ${policies.length > 1 ? `<button class="btn-danger btn-sm" data-testid="btn-delete-policy-${p.index}" onclick="deletePolicy(${p.index})">Delete</button>` : ''}
+          </td>
+        </tr>`
+      ).join('');
+    }
+
+    async function switchPolicyFromModal(idx) {
+      await fetch('/api/policy/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: idx })
+      });
+      await loadStatus();
+      renderPoliciesModal();
+      closeModal('policies-modal');
+    }
+
+    async function selectPolicy() {
+      const idx = parseInt(document.getElementById('policy-select').value, 10);
+      await fetch('/api/policy/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: idx })
+      });
+      await loadStatus();
+      await loadArchives();
+    }
+
+    async function addPolicy() {
+      await fetch('/api/policy/add', { method: 'POST' });
+      await loadStatus();
+      renderPoliciesModal();
+      closeModal('policies-modal');
+      await openSetupModal();
+    }
+
+    async function deletePolicy(idx) {
+      await fetch('/api/policy/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: idx })
+      });
+      await loadStatus();
+      renderPoliciesModal();
+    }
 
     async function loadConfig() {
       const res = await fetch('/api/config');
@@ -411,7 +637,6 @@ internal static class CockpitHtml
       document.getElementById('cfg-where').value = c.whereClause || '';
       document.getElementById('cfg-batch').value = c.maxBatchSize;
       document.getElementById('cfg-logpct').value = c.maxLogPercent;
-
       await loadSchema(c.rootTable, c.dateColumn);
     }
 
@@ -499,34 +724,15 @@ internal static class CockpitHtml
       await loadStatus();
     }
 
-    async function selectPolicy() {
-      const idx = parseInt(document.getElementById('policy-select').value, 10);
-      await fetch('/api/policy/select', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ index: idx })
-      });
-      await loadStatus();
-      await loadArchives();
-      if (document.querySelector('[data-testid="setup-section"]').style.display !== 'none') {
-        await loadConfig();
-      }
-    }
-
-    async function addPolicy() {
-      await fetch('/api/policy/add', { method: 'POST' });
-      await loadStatus();
-      const sec = document.querySelector('[data-testid="setup-section"]');
-      sec.style.display = 'block';
-      await loadConfig();
-    }
-
     async function loadStatus() {
       const res = await fetch('/api/status');
       const data = await res.json();
+      statusCache = data;
       document.querySelector('[data-testid="driver-badge"]').textContent = data.driver.toUpperCase();
-      document.querySelector('[data-testid="policy-subtitle"]').textContent = `Batch: ${data.maxBatchSize} | Log Threshold: ${data.maxLogPercent}%`;
+      document.querySelector('[data-testid="license-badge"]').textContent = data.license?.isLicensed ? `${data.license.plan.toUpperCase()} (${data.license.organization})` : 'Community';
       document.querySelector('[data-testid="policy-name"]').textContent = data.policyName;
+      document.querySelector('[data-testid="policy-count"]').textContent = String((data.policies || []).length);
+
       const sel = document.getElementById('policy-select');
       if (data.policies) {
         sel.innerHTML = data.policies.map(p => `<option value="${p.index}">${p.name} (${p.rootTable})</option>`).join('');
@@ -544,11 +750,9 @@ internal static class CockpitHtml
       setBusy('Scanning catalog...');
       const res = await fetch('/api/scan', { method: 'POST' });
       const data = await res.json();
-      const sec = document.querySelector('[data-testid="scan-section"]');
-      sec.style.display = 'block';
+      document.querySelector('[data-testid="scan-section"]').style.display = 'block';
 
-      const flow = document.querySelector('[data-testid="dag-flow"]');
-      flow.innerHTML = data.deletionOrder.map((t, idx) => {
+      document.querySelector('[data-testid="dag-flow"]').innerHTML = data.deletionOrder.map((t, idx) => {
         const isLast = idx === data.deletionOrder.length - 1;
         const node = `<span class="dag-node ${isLast ? 'root' : ''}">${idx + 1}. ${t}${isLast ? ' (Root)' : ''}</span>`;
         return isLast ? node : node + '<span class="dag-arrow">→</span>';
@@ -558,8 +762,9 @@ internal static class CockpitHtml
         `<tr><td><strong>${t.name}</strong></td><td>${t.estimatedRows.toLocaleString()}</td><td>${t.sizeMb.toFixed(2)}</td><td><strong>${t.candidateRows.toLocaleString()}</strong></td></tr>`
       ).join('');
 
-      const warnEl = document.querySelector('[data-testid="scan-warnings"]');
-      warnEl.innerHTML = (data.warnings || []).map(w => `<div class="warn-box">⚠ ${w}</div>`).join('');
+      document.querySelector('[data-testid="scan-warnings"]').innerHTML =
+        (data.warnings || []).map(w => `<div class="warn-box">⚠ ${w}</div>`).join('');
+      markStepDone(1);
       setBusy('Scan Complete');
     }
 
@@ -572,6 +777,7 @@ internal static class CockpitHtml
         `<tr><td><strong>${a.tableName}</strong></td><td>${a.rowCount.toLocaleString()}</td><td>${a.compressionRatio.toFixed(1)}%</td><td class="mono">${a.fileName}</td><td class="mono">${a.sha256Checksum}</td></tr>`
       ).join('');
       await loadArchives();
+      markStepDone(2);
       setBusy('Archive Complete');
     }
 
@@ -579,16 +785,29 @@ internal static class CockpitHtml
       setBusy(dryRun ? 'Simulating Dry-Run...' : 'Executing Live Purge...');
       const res = await fetch(dryRun ? '/api/purge/dry-run' : '/api/purge/live', { method: 'POST' });
       const data = await res.json();
-      document.querySelector('[data-testid="purge-section"]').style.display = 'block';
       const prefix = data.autoArchived ? '[Auto-archived to Parquet first for safety] ' : '';
-      document.querySelector('[data-testid="purge-summary"]').textContent =
-        `${prefix}${data.isDryRun ? 'DRY-RUN' : 'LIVE PURGE'} completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
-      document.querySelector('[data-testid="purge-table-body"]').innerHTML = data.tables.map(t =>
-        `<tr><td><strong>${t.tableName}</strong></td><td><span class="status-pill">${t.status}</span></td><td>${t.rowsPurged.toLocaleString()}</td><td>${t.durationSeconds.toFixed(2)}s</td></tr>`
-      ).join('');
+
+      if (dryRun) {
+        document.querySelector('[data-testid="dryrun-section"]').style.display = 'block';
+        document.querySelector('[data-testid="dryrun-summary"]').textContent =
+          `DRY-RUN completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
+        document.querySelector('[data-testid="dryrun-table-body"]').innerHTML = data.tables.map(t =>
+          `<tr><td><strong>${t.tableName}</strong></td><td><span class="status-pill">${t.status}</span></td><td>${t.rowsPurged.toLocaleString()}</td><td>${t.durationSeconds.toFixed(2)}s</td></tr>`
+        ).join('');
+        markStepDone(3);
+        setBusy('Dry-Run Complete');
+      } else {
+        document.querySelector('[data-testid="purge-section"]').style.display = 'block';
+        document.querySelector('[data-testid="purge-summary"]').textContent =
+          `${prefix}LIVE PURGE completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
+        document.querySelector('[data-testid="purge-table-body"]').innerHTML = data.tables.map(t =>
+          `<tr><td><strong>${t.tableName}</strong></td><td><span class="status-pill">${t.status}</span></td><td>${t.rowsPurged.toLocaleString()}</td><td>${t.durationSeconds.toFixed(2)}s</td></tr>`
+        ).join('');
+        await loadArchives();
+        markStepDone(4);
+        setBusy('Live Purge Complete');
+      }
       await loadStatus();
-      if (!dryRun) await loadArchives();
-      setBusy(dryRun ? 'Dry-Run Complete' : 'Live Purge Complete');
     }
 
     async function loadArchives() {
@@ -596,11 +815,10 @@ internal static class CockpitHtml
       const data = await res.json();
       const tbody = document.querySelector('[data-testid="restore-table-body"]');
       if (!data.archives || data.archives.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No Parquet archives found yet. Click "2. Archive to Parquet" first.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);">No Parquet archives found yet. Complete Step 2 first.</td></tr>';
         return;
       }
 
-      // Show latest archive per table first for clean 1-click restore UX
       const seen = new Set();
       const latest = data.archives.filter(a => {
         if (seen.has(a.tableName)) return false;
@@ -674,6 +892,7 @@ internal static class CockpitHtml
       dl.style.display = 'inline-flex';
 
       document.querySelector('[data-testid="btn-verify"]').disabled = false;
+      markStepDone(5);
       setBusy('Certificate Issued');
     }
 
@@ -693,7 +912,6 @@ internal static class CockpitHtml
     }
 
     loadStatus();
-    loadArchives();
   </script>
 </body>
 </html>

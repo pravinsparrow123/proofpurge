@@ -179,7 +179,15 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             {
                 driver = config.TargetDatabase.Driver,
                 activePolicyIndex = state.ActivePolicyIndex,
-                policies = config.Policies.Select((p, i) => new { index = i, name = p.Name, rootTable = p.RootTable, retentionCutoff = p.RetentionCutoff }).ToList(),
+                policies = config.Policies.Select((p, i) => new
+                {
+                    index = i,
+                    name = p.Name,
+                    rootTable = p.RootTable,
+                    dateColumn = p.DateColumn,
+                    retentionCutoff = p.RetentionCutoff,
+                    whereClause = p.WhereClause ?? string.Empty
+                }).ToList(),
                 policyName = policy.Name,
                 rootTable = policy.RootTable,
                 dateColumn = policy.DateColumn,
@@ -217,6 +225,25 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             state.ActivePolicyIndex = config.Policies.Count - 1;
             PolicyLoader.SaveToFile(configPath, config);
             await WriteJsonAsync(ctx.Response, 200, new { activePolicyIndex = state.ActivePolicyIndex, name = newPolicy.Name });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/policy/delete")
+        {
+            if (config.Policies.Count <= 1)
+            {
+                await WriteJsonAsync(ctx.Response, 400, new { error = "At least one retention policy is required." });
+                return;
+            }
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+            int idx = doc.RootElement.GetProperty("index").GetInt32();
+            if (idx >= 0 && idx < config.Policies.Count)
+            {
+                config.Policies.RemoveAt(idx);
+                state.ActivePolicyIndex = Math.Clamp(state.ActivePolicyIndex, 0, config.Policies.Count - 1);
+                PolicyLoader.SaveToFile(configPath, config);
+            }
+            await WriteJsonAsync(ctx.Response, 200, new { activePolicyIndex = state.ActivePolicyIndex });
             return;
         }
 

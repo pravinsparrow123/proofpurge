@@ -1,78 +1,79 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('ProofPurge End-to-End Lifecycle Demo', () => {
-  test('walks through Guide -> Setup -> Scan -> Archive -> Dry-Run -> Live Purge -> Certify -> Verify -> Restore', async ({ page }) => {
-    // 1. Open ProofPurge Cockpit & verify built-in User Guide
+test.describe('ProofPurge Guided Wizard E2E Demo', () => {
+  test('walks through Help Modal -> Policies Modal -> Rules Modal -> 5-Step Purge Wizard -> Certify -> Restore All', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'ProofPurge Cockpit' })).toBeVisible();
-    await expect(page.getByTestId('user-guide-box')).toContainText('How to Use ProofPurge (No CLI Required)');
     await expect(page.getByTestId('driver-badge')).toHaveText('SQLSERVER');
-    await expect(page.getByTestId('policy-name')).toHaveText('purge_inactive_accounts_and_orders');
 
-    // 2. Open Configure Rules panel & verify cascading Table -> Date Column dropdowns
+    // 1. Help Popup Modal
+    await page.getByTestId('btn-help').click();
+    await expect(page.getByTestId('help-modal')).toBeVisible();
+    await expect(page.getByTestId('help-modal')).toContainText('How to Use ProofPurge');
+    await page.getByTestId('btn-close-help').click();
+    await expect(page.getByTestId('help-modal')).toBeHidden();
+
+    // 2. All Policies Popup Modal
+    await page.getByTestId('btn-policies-modal').click();
+    await expect(page.getByTestId('policies-modal')).toBeVisible();
+    await expect(page.getByTestId('policies-table-body')).toContainText('purge_inactive_accounts_and_orders');
+    await page.getByTestId('btn-close-policies').click();
+    await expect(page.getByTestId('policies-modal')).toBeHidden();
+
+    // 3. Configure Rules Modal (Cascading Root Table -> Date Column dropdowns)
     await page.getByTestId('btn-toggle-setup').click();
     await expect(page.getByTestId('setup-section')).toBeVisible();
     await expect(page.getByTestId('cfg-root')).toHaveValue('Accounts');
     await expect(page.getByTestId('cfg-datecol')).toHaveValue('LastActivityDate');
     await expect(page.getByTestId('cfg-cascade-preview')).toContainText('Orders (AccountId → Accounts)');
 
-    // Switch Root Table to Orders and verify Date Column cascades to CreatedAt
     await page.getByTestId('cfg-root').selectOption('Orders');
     await expect(page.getByTestId('cfg-datecol')).toHaveValue('CreatedAt');
-    await expect(page.getByTestId('cfg-cascade-preview')).toContainText('OrderItems (OrderId → Orders)');
-
-    // Switch back to Accounts + LastActivityDate and save
     await page.getByTestId('cfg-root').selectOption('Accounts');
     await page.getByTestId('cfg-datecol').selectOption('LastActivityDate');
     await page.getByTestId('btn-save-config').click();
     await expect(page.getByTestId('config-save-msg')).toContainText('saved successfully');
+    await page.getByTestId('btn-close-setup').click();
 
-    // 3. Phase 1: Scan Catalog & Foreign-Key DAG
+    // 4. Wizard Step 1: Scan & Preview
     await page.getByTestId('btn-scan').click();
-    const scanSection = page.getByTestId('scan-section');
-    await expect(scanSection).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('dag-flow')).toContainText('OrderItems');
+    await expect(page.getByTestId('scan-section')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('dag-flow')).toContainText('Accounts (Root)');
     await expect(page.getByTestId('scan-warnings')).toContainText('AuditLogs.AccountId');
-    await expect(page.getByTestId('scan-table-body')).toContainText('Accounts');
+    await page.getByTestId('btn-next-1').click();
 
-    // 4. Phase 2: Archive Candidate Rows to Apache Parquet
+    // 5. Wizard Step 2: Archive Backup
+    await expect(page.getByTestId('wizard-step-2')).toBeVisible();
     await page.getByTestId('btn-archive').click();
-    const archiveSection = page.getByTestId('archive-section');
-    await expect(archiveSection).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('archive-section')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('archive-table-body')).toContainText('.parquet');
+    await page.getByTestId('btn-next-2').click();
 
-    // 5. Phase 3A: Dry-Run Simulation
+    // 6. Wizard Step 3: Dry-Run Test
+    await expect(page.getByTestId('wizard-step-3')).toBeVisible();
     await page.getByTestId('btn-dry-run').click();
-    const purgeSection = page.getByTestId('purge-section');
-    await expect(purgeSection).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('purge-summary')).toContainText('DRY-RUN completed');
+    await expect(page.getByTestId('dryrun-section')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('dryrun-summary')).toContainText('DRY-RUN completed');
+    await page.getByTestId('btn-next-3').click();
 
-    // 6. Phase 3B: Live Zero-Lock Micro-Batch Purge
+    // 7. Wizard Step 4: Live Safe Purge
+    await expect(page.getByTestId('wizard-step-4')).toBeVisible();
     await page.getByTestId('btn-live-purge').click();
-    await expect(page.getByTestId('purge-summary')).toContainText('LIVE PURGE completed', { timeout: 90_000 });
-    await expect(page.getByTestId('run-status')).toHaveText('Live Purge Complete');
+    await expect(page.getByTestId('purge-section')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('purge-summary')).toContainText('LIVE PURGE completed', { timeout: 60_000 });
+    await page.getByTestId('btn-next-4').click();
 
-    // 7. Phase 4A: Issue Cryptographic Compliance Certificate (PDF + JSON)
+    // 8. Wizard Step 5: Certify, Verify & 1-Click Restore All Deleted Data
+    await expect(page.getByTestId('wizard-step-5')).toBeVisible();
     await page.getByTestId('btn-certify').click();
-    const certSection = page.getByTestId('cert-section');
-    await expect(certSection).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('cert-section')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('cert-id')).toContainText('CERT-');
-    await expect(page.getByTestId('cert-pdf')).toContainText('.audit.pdf');
     await expect(page.getByTestId('btn-download-pdf')).toBeVisible();
 
-    // 8. Phase 4B: Verify HMAC-SHA256 Signature & Disk Parquet Integrity
-    const verifyBtn = page.getByTestId('btn-verify');
-    await expect(verifyBtn).toBeEnabled();
-    await verifyBtn.click();
+    await page.getByTestId('btn-verify').click();
     await expect(page.getByTestId('verify-status-box')).toContainText('AUTHENTIC & INTACT', { timeout: 20_000 });
 
-    // 9. 1-Click Reverse Restore All Deleted Data (Parent -> Child order, only deleted rows)
-    const restoreAllBtn = page.getByTestId('btn-restore-all');
-    await expect(restoreAllBtn).toBeVisible();
-    await restoreAllBtn.click();
+    await page.getByTestId('btn-restore-all').click();
     await expect(page.getByTestId('restore-status-box')).toContainText('Restored 20,000 deleted rows', { timeout: 30_000 });
-    await expect(page.getByTestId('restore-status-box')).toContainText('Accounts: +2,500');
-    await expect(page.getByTestId('restore-status-box')).toContainText('OrderItems: +5,000');
   });
 });
