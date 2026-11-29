@@ -52,6 +52,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
     private sealed class CockpitState
     {
         public RetentionConfiguration Config { get; set; } = new();
+        public int ActivePolicyIndex { get; set; } = 0;
         public PurgeRunResult? LastPurgeResult { get; set; }
     }
 
@@ -59,8 +60,33 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
     {
         if (!File.Exists(settings.ConfigPath))
         {
-            AnsiConsole.MarkupLine($"[red]Error: Configuration file not found at '{settings.ConfigPath}'[/]");
-            return 1;
+            if (string.Equals(settings.ConfigPath, "configs/retention-policy.example.yaml", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.ConfigPath = "retention-policy.yaml";
+            }
+
+            if (!File.Exists(settings.ConfigPath))
+            {
+                var starter = new RetentionConfiguration
+                {
+                    Policies = new List<RetentionPolicy>
+                    {
+                        new()
+                        {
+                            Name = "default_policy",
+                            RootTable = "Accounts",
+                            DateColumn = "LastActivityDate",
+                            RetentionCutoff = "3y",
+                            WhereClause = "Status = 'CLOSED'",
+                            Action = "archive_and_purge"
+                        }
+                    }
+                };
+                string? dir = Path.GetDirectoryName(Path.GetFullPath(settings.ConfigPath));
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                PolicyLoader.SaveToFile(settings.ConfigPath, starter);
+                AnsiConsole.MarkupLine($"[yellow]Created starter configuration at '{settings.ConfigPath}'. Configure your DB in the Web Cockpit.[/]");
+            }
         }
 
         var state = new CockpitState
@@ -130,7 +156,9 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         var config = state.Config;
         string path = ctx.Request.Url?.AbsolutePath ?? "/";
         string method = ctx.Request.HttpMethod;
-        var policy = config.Policies.First();
+        if (config.Policies.Count == 0) config.Policies.Add(new RetentionPolicy { Name = "default_policy" });
+        state.ActivePolicyIndex = Math.Clamp(state.ActivePolicyIndex, 0, config.Policies.Count - 1);
+        var policy = config.Policies[state.ActivePolicyIndex];
 
         if (method == "GET" && path == "/")
         {
@@ -150,6 +178,8 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             await WriteJsonAsync(ctx.Response, 200, new
             {
                 driver = config.TargetDatabase.Driver,
+                activePolicyIndex = state.ActivePolicyIndex,
+                policies = config.Policies.Select((p, i) => new { index = i, name = p.Name, rootTable = p.RootTable, retentionCutoff = p.RetentionCutoff }).ToList(),
                 policyName = policy.Name,
                 rootTable = policy.RootTable,
                 dateColumn = policy.DateColumn,
@@ -160,6 +190,33 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 license = new { license.IsValid, license.IsLicensed, license.IsGracePeriod, license.Plan, license.Organization, license.LicenseId, license.Message },
                 vitals
             });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/policy/select")
+        {
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+            int idx = doc.RootElement.GetProperty("index").GetInt32();
+            state.ActivePolicyIndex = Math.Clamp(idx, 0, config.Policies.Count - 1);
+            await WriteJsonAsync(ctx.Response, 200, new { activePolicyIndex = state.ActivePolicyIndex });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/policy/add")
+        {
+            var newPolicy = new RetentionPolicy
+            {
+                Name = $"policy_{config.Policies.Count + 1}",
+                RootTable = policy.RootTable,
+                DateColumn = policy.DateColumn,
+                RetentionCutoff = "1y",
+                WhereClause = string.Empty,
+                Action = "archive_and_purge"
+            };
+            config.Policies.Add(newPolicy);
+            state.ActivePolicyIndex = config.Policies.Count - 1;
+            PolicyLoader.SaveToFile(configPath, config);
+            await WriteJsonAsync(ctx.Response, 200, new { activePolicyIndex = state.ActivePolicyIndex, name = newPolicy.Name });
             return;
         }
 

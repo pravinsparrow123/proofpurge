@@ -269,8 +269,14 @@ internal static class CockpitHtml
 
     <div class="grid">
       <div class="card">
-        <div class="card-label">Active Policy</div>
-        <div class="card-value" style="font-size: 16px;" data-testid="policy-name">—</div>
+        <div class="card-label" style="display:flex; justify-content:space-between; align-items:center;">
+          <span>Active Policy</span>
+          <button class="btn-ghost btn-sm" style="padding:2px 8px; font-size:11px;" data-testid="btn-add-policy" onclick="addPolicy()">+ New Policy</button>
+        </div>
+        <div style="margin-top:6px;">
+          <select id="policy-select" data-testid="policy-select" onchange="selectPolicy()" style="width:100%; padding:6px 8px; border-radius:6px; border:1px solid #334155; background:#0f172a; color:var(--text); font-size:14px; font-weight:600;"></select>
+        </div>
+        <div class="card-value" style="font-size: 12px; color: var(--muted); display:none;" data-testid="policy-name">—</div>
       </div>
       <div class="card">
         <div class="card-label">Root Table &amp; Cutoff</div>
@@ -490,12 +496,39 @@ internal static class CockpitHtml
       await loadStatus();
     }
 
+    async function selectPolicy() {
+      const idx = parseInt(document.getElementById('policy-select').value, 10);
+      await fetch('/api/policy/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: idx })
+      });
+      await loadStatus();
+      await loadArchives();
+      if (document.querySelector('[data-testid="setup-section"]').style.display !== 'none') {
+        await loadConfig();
+      }
+    }
+
+    async function addPolicy() {
+      await fetch('/api/policy/add', { method: 'POST' });
+      await loadStatus();
+      const sec = document.querySelector('[data-testid="setup-section"]');
+      sec.style.display = 'block';
+      await loadConfig();
+    }
+
     async function loadStatus() {
       const res = await fetch('/api/status');
       const data = await res.json();
       document.querySelector('[data-testid="driver-badge"]').textContent = data.driver.toUpperCase();
       document.querySelector('[data-testid="policy-subtitle"]').textContent = `Batch: ${data.maxBatchSize} | Log Threshold: ${data.maxLogPercent}%`;
       document.querySelector('[data-testid="policy-name"]').textContent = data.policyName;
+      const sel = document.getElementById('policy-select');
+      if (data.policies) {
+        sel.innerHTML = data.policies.map(p => `<option value="${p.index}">${p.name} (${p.rootTable})</option>`).join('');
+        sel.value = String(data.activePolicyIndex ?? 0);
+      }
       document.querySelector('[data-testid="policy-rule"]').textContent = `${data.rootTable} (${data.dateColumn} < ${data.retentionCutoff})`;
       document.querySelector('[data-testid="log-usage"]').textContent = `${data.vitals.usedLogSpacePercent.toFixed(2)}%`;
     }

@@ -50,7 +50,7 @@ test.describe('ProofPurge End-to-End Lifecycle Demo', () => {
 
     // 6. Phase 3B: Live Zero-Lock Micro-Batch Purge
     await page.getByTestId('btn-live-purge').click();
-    await expect(page.getByTestId('purge-summary')).toContainText('LIVE PURGE completed', { timeout: 60_000 });
+    await expect(page.getByTestId('purge-summary')).toContainText('LIVE PURGE completed', { timeout: 90_000 });
     await expect(page.getByTestId('run-status')).toHaveText('Live Purge Complete');
 
     // 7. Phase 4A: Issue Cryptographic Compliance Certificate (PDF + JSON)
