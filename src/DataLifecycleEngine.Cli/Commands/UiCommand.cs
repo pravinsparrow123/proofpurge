@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -34,6 +35,10 @@ public class UiCommandSettings : CommandSettings
     [CommandOption("-p|--port <PORT>")]
     [Description("Local HTTP port for the ProofPurge Web Cockpit.")]
     public int Port { get; set; } = 5050;
+
+    [CommandOption("--open")]
+    [Description("Automatically open the Web Cockpit in your default browser.")]
+    public bool OpenBrowser { get; set; }
 }
 
 public class UiCommand : AsyncCommand<UiCommandSettings>
@@ -44,6 +49,12 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         WriteIndented = false
     };
 
+    private sealed class CockpitState
+    {
+        public RetentionConfiguration Config { get; set; } = new();
+        public PurgeRunResult? LastPurgeResult { get; set; }
+    }
+
     public override async Task<int> ExecuteAsync(CommandContext context, UiCommandSettings settings, CancellationToken cancellationToken)
     {
         if (!File.Exists(settings.ConfigPath))
@@ -52,7 +63,10 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             return 1;
         }
 
-        var config = PolicyLoader.LoadFromFile(settings.ConfigPath);
+        var state = new CockpitState
+        {
+            Config = PolicyLoader.LoadFromFile(settings.ConfigPath)
+        };
         string url = $"http://localhost:{settings.Port}/";
 
         using var listener = new HttpListener();
@@ -62,14 +76,17 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         AnsiConsole.MarkupLine($"[bold green]ProofPurge Web Cockpit running at[/] [bold cyan]{url}[/]");
         AnsiConsole.MarkupLine("[grey]Press Ctrl+C to stop the server.[/]");
 
+        if (settings.OpenBrowser)
+        {
+            TryOpenBrowser(url);
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Console.CancelKeyPress += (_, e) =>
         {
             e.Cancel = true;
             cts.Cancel();
         };
-
-        PurgeRunResult? lastPurgeResult = null;
 
         while (!cts.Token.IsCancellationRequested)
         {
@@ -91,7 +108,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             {
                 try
                 {
-                    lastPurgeResult = await HandleRequestAsync(ctx, config, lastPurgeResult, cts.Token);
+                    await HandleRequestAsync(ctx, settings.ConfigPath, state, cts.Token);
                 }
                 catch (Exception ex)
                 {
@@ -104,12 +121,13 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         return 0;
     }
 
-    private static async Task<PurgeRunResult?> HandleRequestAsync(
+    private static async Task HandleRequestAsync(
         HttpListenerContext ctx,
-        RetentionConfiguration config,
-        PurgeRunResult? lastPurgeResult,
+        string configPath,
+        CockpitState state,
         CancellationToken ct)
     {
+        var config = state.Config;
         string path = ctx.Request.Url?.AbsolutePath ?? "/";
         string method = ctx.Request.HttpMethod;
         var policy = config.Policies.First();
@@ -121,7 +139,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             ctx.Response.ContentType = "text/html; charset=utf-8";
             await ctx.Response.OutputStream.WriteAsync(bytes, ct);
             ctx.Response.Close();
-            return lastPurgeResult;
+            return;
         }
 
         if (method == "GET" && path == "/api/status")
@@ -135,11 +153,63 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 rootTable = policy.RootTable,
                 dateColumn = policy.DateColumn,
                 retentionCutoff = policy.RetentionCutoff,
+                whereClause = policy.WhereClause ?? string.Empty,
                 maxBatchSize = config.SafetyThresholds.MaxBatchSize,
                 maxLogPercent = config.SafetyThresholds.MaxTransactionLogPercent,
                 vitals
             });
-            return lastPurgeResult;
+            return;
+        }
+
+        if (method == "GET" && path == "/api/config")
+        {
+            await WriteJsonAsync(ctx.Response, 200, new
+            {
+                driver = config.TargetDatabase.Driver,
+                connectionString = config.TargetDatabase.ConnectionString,
+                storageType = config.StorageSink.Type,
+                localPath = config.StorageSink.LocalPath,
+                maxBatchSize = config.SafetyThresholds.MaxBatchSize,
+                maxLogPercent = config.SafetyThresholds.MaxTransactionLogPercent,
+                policyName = policy.Name,
+                rootTable = policy.RootTable,
+                dateColumn = policy.DateColumn,
+                retentionCutoff = policy.RetentionCutoff,
+                whereClause = policy.WhereClause ?? string.Empty,
+                action = policy.Action
+            });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/config")
+        {
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("driver", out var d)) config.TargetDatabase.Driver = d.GetString() ?? config.TargetDatabase.Driver;
+            if (root.TryGetProperty("connectionString", out var cs) && !string.IsNullOrWhiteSpace(cs.GetString()))
+                config.TargetDatabase.ConnectionString = cs.GetString()!;
+            if (root.TryGetProperty("localPath", out var lp) && !string.IsNullOrWhiteSpace(lp.GetString()))
+                config.StorageSink.LocalPath = lp.GetString()!;
+            if (root.TryGetProperty("maxBatchSize", out var mb) && mb.TryGetInt32(out int batch))
+                config.SafetyThresholds.MaxBatchSize = Math.Clamp(batch, 100, 50000);
+            if (root.TryGetProperty("maxLogPercent", out var ml) && ml.TryGetDouble(out double logPct))
+                config.SafetyThresholds.MaxTransactionLogPercent = Math.Clamp(logPct, 10.0, 95.0);
+
+            if (root.TryGetProperty("policyName", out var pn) && !string.IsNullOrWhiteSpace(pn.GetString()))
+                policy.Name = pn.GetString()!;
+            if (root.TryGetProperty("rootTable", out var rt) && !string.IsNullOrWhiteSpace(rt.GetString()))
+                policy.RootTable = rt.GetString()!;
+            if (root.TryGetProperty("dateColumn", out var dc) && !string.IsNullOrWhiteSpace(dc.GetString()))
+                policy.DateColumn = dc.GetString()!;
+            if (root.TryGetProperty("retentionCutoff", out var rc) && !string.IsNullOrWhiteSpace(rc.GetString()))
+                policy.RetentionCutoff = rc.GetString()!;
+            if (root.TryGetProperty("whereClause", out var wc))
+                policy.WhereClause = wc.GetString() ?? string.Empty;
+
+            PolicyLoader.SaveToFile(configPath, config);
+            await WriteJsonAsync(ctx.Response, 200, new { saved = true, message = "Retention rules saved successfully." });
+            return;
         }
 
         if (method == "POST" && path == "/api/scan")
@@ -181,7 +251,33 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 tables = tableRows,
                 warnings = plan.MissingIndexWarnings
             });
-            return lastPurgeResult;
+            return;
+        }
+
+        if (method == "GET" && path == "/api/archives")
+        {
+            string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);
+            var items = new List<object>();
+            if (Directory.Exists(policyArchiveDir))
+            {
+                foreach (var fi in Directory.GetFiles(policyArchiveDir, "*.parquet")
+                    .Select(f => new FileInfo(f))
+                    .OrderByDescending(f => f.LastWriteTimeUtc))
+                {
+                    string tableName = Path.GetFileNameWithoutExtension(fi.Name).Split('_')[0];
+                    items.Add(new
+                    {
+                        tableName,
+                        fileName = fi.Name,
+                        fullPath = fi.FullName,
+                        sizeKb = Math.Round(fi.Length / 1024.0, 1),
+                        createdUtc = fi.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+                    });
+                }
+            }
+
+            await WriteJsonAsync(ctx.Response, 200, new { archives = items });
+            return;
         }
 
         if (method == "POST" && path == "/api/archive")
@@ -201,10 +297,40 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                     a.RowCount,
                     a.CompressionRatio,
                     fileName = Path.GetFileName(a.StorageLocation),
+                    fullPath = a.StorageLocation,
                     a.Sha256Checksum
                 })
             });
-            return lastPurgeResult;
+            return;
+        }
+
+        if (method == "POST" && path == "/api/restore")
+        {
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+            string filePath = doc.RootElement.GetProperty("filePath").GetString() ?? string.Empty;
+            string tableName = doc.RootElement.GetProperty("tableName").GetString() ?? string.Empty;
+            string schema = doc.RootElement.TryGetProperty("schema", out var sc) && !string.IsNullOrWhiteSpace(sc.GetString())
+                ? sc.GetString()!
+                : "dbo";
+
+            if (!File.Exists(filePath))
+            {
+                await WriteJsonAsync(ctx.Response, 404, new { error = $"Archive file not found: {filePath}" });
+                return;
+            }
+
+            var sink = StorageSinkFactory.CreateSink(config.StorageSink);
+            var restorer = new ParquetRestorer(sink);
+            long restoredCount = await restorer.RestoreTableAsync(config.TargetDatabase.ConnectionString, filePath, tableName, schema, ct);
+
+            await WriteJsonAsync(ctx.Response, 200, new
+            {
+                tableName,
+                schema,
+                restoredCount,
+                fileName = Path.GetFileName(filePath)
+            });
+            return;
         }
 
         if (method == "POST" && (path == "/api/purge/dry-run" || path == "/api/purge/live"))
@@ -229,6 +355,11 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 },
                 ct);
 
+            if (!isDryRun)
+            {
+                state.LastPurgeResult = runResult;
+            }
+
             await WriteJsonAsync(ctx.Response, 200, new
             {
                 runResult.PolicyName,
@@ -244,7 +375,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                     durationSeconds = t.Duration.TotalSeconds
                 })
             });
-            return runResult;
+            return;
         }
 
         if (method == "POST" && path == "/api/certify")
@@ -254,7 +385,6 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
 
             if (Directory.Exists(policyArchiveDir))
             {
-                // Pick the latest archive file per table for clean certification
                 var latestFiles = Directory.GetFiles(policyArchiveDir, "*.parquet")
                     .Select(f => new FileInfo(f))
                     .GroupBy(fi => Path.GetFileNameWithoutExtension(fi.Name).Split('_')[0], StringComparer.OrdinalIgnoreCase)
@@ -280,7 +410,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 }
             }
 
-            var cert = await AuditCertificateService.CreateCertificateAsync(config, policy, archives, lastPurgeResult, null, ct);
+            var cert = await AuditCertificateService.CreateCertificateAsync(config, policy, archives, state.LastPurgeResult, null, ct);
             var (jsonPath, pdfPath) = await AuditCertificateService.ExportCertificateAsync(cert, "./audit-certificates", ct);
 
             await WriteJsonAsync(ctx.Response, 200, new
@@ -292,16 +422,42 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 cert.PayloadSha256Hash,
                 cert.DigitalSignature,
                 jsonPath = Path.GetFullPath(jsonPath),
-                pdfPath = Path.GetFullPath(pdfPath)
+                pdfPath = Path.GetFullPath(pdfPath),
+                pdfFileName = Path.GetFileName(pdfPath)
             });
-            return lastPurgeResult;
+            return;
+        }
+
+        if (method == "GET" && path == "/api/certificates/download")
+        {
+            string? fileName = ctx.Request.QueryString["file"];
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                await WriteJsonAsync(ctx.Response, 400, new { error = "Missing file parameter" });
+                return;
+            }
+
+            string safeFile = Path.Combine(Path.GetFullPath("./audit-certificates"), Path.GetFileName(fileName));
+            if (!File.Exists(safeFile))
+            {
+                await WriteJsonAsync(ctx.Response, 404, new { error = "Certificate file not found" });
+                return;
+            }
+
+            byte[] fileBytes = await File.ReadAllBytesAsync(safeFile, ct);
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentType = safeFile.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                ? "application/pdf"
+                : "application/json";
+            ctx.Response.AddHeader("Content-Disposition", $"inline; filename=\"{Path.GetFileName(safeFile)}\"");
+            await ctx.Response.OutputStream.WriteAsync(fileBytes, ct);
+            ctx.Response.Close();
+            return;
         }
 
         if (method == "POST" && path == "/api/verify")
         {
-            using var reader = new StreamReader(ctx.Request.InputStream, ctx.Request.ContentEncoding);
-            string body = await reader.ReadToEndAsync(ct);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
             string jsonPath = doc.RootElement.GetProperty("jsonPath").GetString() ?? string.Empty;
 
             var cert = await JsonCertificateGenerator.LoadFromFileAsync(jsonPath, ct);
@@ -318,11 +474,29 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 res.Message,
                 res.Violations
             });
-            return lastPurgeResult;
+            return;
         }
 
         await WriteJsonAsync(ctx.Response, 404, new { error = "Not found" });
-        return lastPurgeResult;
+    }
+
+    private static void TryOpenBrowser(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+        }
+        catch
+        {
+            // Ignore if running in headless environment
+        }
+    }
+
+    private static async Task<JsonDocument> ReadJsonBodyAsync(HttpListenerRequest request, CancellationToken ct)
+    {
+        using var reader = new StreamReader(request.InputStream, request.ContentEncoding);
+        string body = await reader.ReadToEndAsync(ct);
+        return JsonDocument.Parse(body);
     }
 
     private static ICatalogInspector CreateInspector(string driver) =>

@@ -5,6 +5,18 @@
 
 ---
 
+## 0. Prefer a Visual UI Instead of CLI? (1 Command)
+
+If you don't like typing CLI commands, launch the **ProofPurge Web Cockpit** in your browser:
+
+```powershell
+proofpurge ui --open
+```
+
+This opens `http://localhost:5050` with a built-in step-by-step guide, visual rule setup form, 1-click **Scan / Archive / Dry-Run / Live Purge / Restore**, and PDF certificate download & verification.
+
+---
+
 ## 1. Local Installation
 
 ### Option A: Run Directly as a Local CLI (`proofpurge`)

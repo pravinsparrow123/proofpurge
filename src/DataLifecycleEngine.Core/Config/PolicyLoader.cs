@@ -21,6 +21,16 @@ public static class PolicyLoader
         return LoadFromString(rawYaml);
     }
 
+    public static void SaveToFile(string filePath, RetentionConfiguration config)
+    {
+        var serializer = new SerializerBuilder()
+            .WithNamingConvention(UnderscoredNamingConvention.Instance)
+            .Build();
+
+        string yaml = serializer.Serialize(config);
+        File.WriteAllText(filePath, yaml);
+    }
+
     public static RetentionConfiguration LoadFromString(string yamlContent)
     {
         // Expand environment variables like ${DB_CONNECTION_STRING}
