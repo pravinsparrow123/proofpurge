@@ -484,6 +484,16 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             var vitalsMonitor = CreateVitalsMonitor(config.TargetDatabase.Driver);
             var fks = await inspector.GetForeignKeysAsync(config.TargetDatabase.ConnectionString, ct);
             var plan = TopologicalSorter.ComputeDeletionOrder(CollectInvolvedTables(policy), fks);
+
+            bool autoArchived = false;
+            if (!isDryRun && !HasParquetArchives(config, policy))
+            {
+                var sink = StorageSinkFactory.CreateSink(config.StorageSink);
+                var archiver = new CascadeArchiver(new ParquetArchiver(sink));
+                await archiver.ArchivePolicyCascadeAsync(config.TargetDatabase.ConnectionString, policy, plan, ct);
+                autoArchived = true;
+            }
+
             var purger = new AdaptiveCascadePurger(vitalsMonitor, new SqliteCheckpointStore());
 
             var runResult = await purger.PurgeCascadeAsync(
@@ -508,6 +518,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             {
                 runResult.PolicyName,
                 runResult.IsDryRun,
+                autoArchived,
                 runResult.CompletedSuccessfully,
                 runResult.TotalRowsPurged,
                 totalDurationSeconds = runResult.TotalDuration.TotalSeconds,
@@ -656,6 +667,13 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             "postgres" or "postgresql" or "npgsql" => new PostgresVitalsMonitor(),
             _ => new SqlServerVitalsMonitor()
         };
+
+    private static bool HasParquetArchives(RetentionConfiguration config, RetentionPolicy policy)
+    {
+        string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);
+        if (!Directory.Exists(policyArchiveDir)) return false;
+        return Directory.GetFiles(policyArchiveDir, "*.parquet").Length > 0;
+    }
 
     private static List<CascadeChild> BuildCascadeChildren(
         string parentTable,

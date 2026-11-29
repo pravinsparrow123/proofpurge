@@ -580,12 +580,14 @@ internal static class CockpitHtml
       const res = await fetch(dryRun ? '/api/purge/dry-run' : '/api/purge/live', { method: 'POST' });
       const data = await res.json();
       document.querySelector('[data-testid="purge-section"]').style.display = 'block';
+      const prefix = data.autoArchived ? '[Auto-archived to Parquet first for safety] ' : '';
       document.querySelector('[data-testid="purge-summary"]').textContent =
-        `${data.isDryRun ? 'DRY-RUN' : 'LIVE PURGE'} completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
+        `${prefix}${data.isDryRun ? 'DRY-RUN' : 'LIVE PURGE'} completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
       document.querySelector('[data-testid="purge-table-body"]').innerHTML = data.tables.map(t =>
         `<tr><td><strong>${t.tableName}</strong></td><td><span class="status-pill">${t.status}</span></td><td>${t.rowsPurged.toLocaleString()}</td><td>${t.durationSeconds.toFixed(2)}s</td></tr>`
       ).join('');
       await loadStatus();
+      if (!dryRun) await loadArchives();
       setBusy(dryRun ? 'Dry-Run Complete' : 'Live Purge Complete');
     }
 

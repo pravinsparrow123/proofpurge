@@ -138,6 +138,20 @@ public class PurgeCommand : AsyncCommand<PurgeCommandSettings>
                 }
             }
 
+            if (!policyDryRun && !settings.Resume)
+            {
+                string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);
+                bool hasArchive = Directory.Exists(policyArchiveDir) && Directory.GetFiles(policyArchiveDir, "*.parquet").Length > 0;
+                if (!hasArchive)
+                {
+                    AnsiConsole.MarkupLine($"[yellow]Safety Guard:[/] No cold Parquet archive found for '{policy.Name}'. Auto-archiving before live purge...");
+                    var sink = DataLifecycleEngine.Archiver.Storage.StorageSinkFactory.CreateSink(config.StorageSink);
+                    var archiver = new DataLifecycleEngine.Archiver.CascadeArchiver(new DataLifecycleEngine.Archiver.ParquetArchiver(sink));
+                    await archiver.ArchivePolicyCascadeAsync(config.TargetDatabase.ConnectionString, policy, plan, cancellationToken);
+                    AnsiConsole.MarkupLine("[green]✓ Safety Parquet backup created.[/]\n");
+                }
+            }
+
             var options = new PurgeOptions
             {
                 BatchSize = settings.BatchSize ?? config.SafetyThresholds.MaxBatchSize,
