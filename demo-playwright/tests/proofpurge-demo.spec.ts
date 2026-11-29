@@ -67,11 +67,12 @@ test.describe('ProofPurge End-to-End Lifecycle Demo', () => {
     await verifyBtn.click();
     await expect(page.getByTestId('verify-status-box')).toContainText('AUTHENTIC & INTACT', { timeout: 20_000 });
 
-    // 9. 1-Click Reverse Restore (restore parent Accounts back from Parquet)
-    const restoreAccountsBtn = page.getByTestId('btn-restore-Accounts');
-    await expect(restoreAccountsBtn).toBeVisible();
-    await restoreAccountsBtn.click();
-    await expect(page.getByTestId('restore-status-box')).toContainText('Restored', { timeout: 20_000 });
-    await expect(page.getByTestId('restore-status-box')).toContainText('dbo.Accounts');
+    // 9. 1-Click Reverse Restore All Deleted Data (Parent -> Child order, only deleted rows)
+    const restoreAllBtn = page.getByTestId('btn-restore-all');
+    await expect(restoreAllBtn).toBeVisible();
+    await restoreAllBtn.click();
+    await expect(page.getByTestId('restore-status-box')).toContainText('Restored 20,000 deleted rows', { timeout: 30_000 });
+    await expect(page.getByTestId('restore-status-box')).toContainText('Accounts: +2,500');
+    await expect(page.getByTestId('restore-status-box')).toContainText('OrderItems: +5,000');
   });
 });

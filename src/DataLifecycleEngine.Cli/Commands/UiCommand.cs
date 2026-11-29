@@ -436,6 +436,47 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             return;
         }
 
+        if (method == "POST" && path == "/api/restore-all")
+        {
+            var inspector = CreateInspector(config.TargetDatabase.Driver);
+            var fks = await inspector.GetForeignKeysAsync(config.TargetDatabase.ConnectionString, ct);
+            var plan = TopologicalSorter.ComputeDeletionOrder(CollectInvolvedTables(policy), fks);
+
+            // Restore in strict reverse deletion order: Root -> Parents -> Leaves
+            var restoreOrder = plan.DeletionOrder.AsEnumerable().Reverse().ToList();
+            string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);
+            var sink = StorageSinkFactory.CreateSink(config.StorageSink);
+            var restorer = new ParquetRestorer(sink);
+
+            var results = new List<object>();
+            long totalRestored = 0;
+
+            if (Directory.Exists(policyArchiveDir))
+            {
+                var latestByTable = Directory.GetFiles(policyArchiveDir, "*.parquet")
+                    .Select(f => new FileInfo(f))
+                    .GroupBy(fi => Path.GetFileNameWithoutExtension(fi.Name).Split('_')[0], StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.OrderByDescending(fi => fi.LastWriteTimeUtc).First(), StringComparer.OrdinalIgnoreCase);
+
+                foreach (var tbl in restoreOrder)
+                {
+                    if (!latestByTable.TryGetValue(tbl, out var fi)) continue;
+                    long count = await restorer.RestoreTableAsync(config.TargetDatabase.ConnectionString, fi.FullName, tbl, "dbo", ct);
+                    totalRestored += count;
+                    results.Add(new { tableName = tbl, restoredCount = count, fileName = fi.Name });
+                }
+            }
+
+            await WriteJsonAsync(ctx.Response, 200, new
+            {
+                policyName = policy.Name,
+                totalRestored,
+                restoreOrder,
+                tables = results
+            });
+            return;
+        }
+
         if (method == "POST" && (path == "/api/purge/dry-run" || path == "/api/purge/live"))
         {
             bool isDryRun = path == "/api/purge/dry-run";

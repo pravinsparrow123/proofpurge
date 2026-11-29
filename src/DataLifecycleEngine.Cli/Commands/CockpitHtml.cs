@@ -343,7 +343,10 @@ internal static class CockpitHtml
     <section class="section" data-testid="restore-section">
       <div class="section-head">
         <h2>1-Click Archive Browser &amp; Reverse Restore</h2>
-        <button class="btn-ghost btn-sm" data-testid="btn-refresh-archives" onclick="loadArchives()">Refresh Archives</button>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-restore btn-sm" data-testid="btn-restore-all" onclick="restoreAllDeleted()">↻ Restore All Deleted Data</button>
+          <button class="btn-ghost btn-sm" data-testid="btn-refresh-archives" onclick="loadArchives()">Refresh Archives</button>
+        </div>
       </div>
       <div style="font-size:12.5px; color:var(--muted); margin-bottom:10px;">
         Restore any archived Parquet snapshot directly back into your database with original IDs preserved (restore parent tables before child tables if foreign keys exist).
@@ -612,6 +615,21 @@ internal static class CockpitHtml
           <td><button class="btn-restore btn-sm" data-testid="btn-restore-${a.tableName}" onclick='restoreArchive(${JSON.stringify(a.fullPath)}, ${JSON.stringify(a.tableName)})'>Restore to DB</button></td>
         </tr>`
       ).join('');
+    }
+
+    async function restoreAllDeleted() {
+      setBusy('Restoring deleted rows (Parent → Child)...');
+      const res = await fetch('/api/restore-all', { method: 'POST' });
+      const data = await res.json();
+      const el = document.querySelector('[data-testid="restore-result"]');
+      if (!res.ok) {
+        el.innerHTML = `<div class="warn-box" data-testid="restore-status-box">✗ Restore failed: ${data.error}</div>`;
+        setBusy('Restore Failed');
+        return;
+      }
+      const details = (data.tables || []).map(t => `${t.tableName}: +${t.restoredCount.toLocaleString()}`).join(' · ');
+      el.innerHTML = `<div class="ok-box" data-testid="restore-status-box">✓ Restored <strong>${data.totalRestored.toLocaleString()}</strong> deleted rows in Parent → Child order (${details}).</div>`;
+      setBusy('Restore Complete');
     }
 
     async function restoreArchive(filePath, tableName) {
