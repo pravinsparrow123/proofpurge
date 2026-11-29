@@ -781,31 +781,63 @@ internal static class CockpitHtml
       setBusy('Archive Complete');
     }
 
-    async function runPurge(dryRun) {
-      setBusy(dryRun ? 'Simulating Dry-Run...' : 'Executing Live Purge...');
-      const res = await fetch(dryRun ? '/api/purge/dry-run' : '/api/purge/live', { method: 'POST' });
-      const data = await res.json();
-      const prefix = data.autoArchived ? '[Auto-archived to Parquet first for safety] ' : '';
+    let purgePollTimer = null;
 
-      if (dryRun) {
+    async function runPurge(dryRun) {
+      setBusy(dryRun ? 'Starting Dry-Run...' : 'Starting Background Purge...');
+      const res = await fetch(dryRun ? '/api/purge/dry-run' : '/api/purge/live', { method: 'POST' });
+      if (res.status === 409) {
+        startPurgePolling();
+        return;
+      }
+      await pollPurgeJob();
+      startPurgePolling();
+    }
+
+    function startPurgePolling() {
+      if (purgePollTimer) clearInterval(purgePollTimer);
+      purgePollTimer = setInterval(pollPurgeJob, 350);
+    }
+
+    async function pollPurgeJob() {
+      const res = await fetch('/api/purge/job');
+      const data = await res.json();
+      if (!data || data.status === 'IDLE') return;
+
+      if (data.status === 'RUNNING') {
+        setBusy(data.phaseLabel || 'Running in background...');
+        if (data.logSpacePercent > 0) {
+          document.querySelector('[data-testid="log-usage"]').textContent = `${data.logSpacePercent.toFixed(2)}%`;
+        }
+        return;
+      }
+
+      if (purgePollTimer) {
+        clearInterval(purgePollTimer);
+        purgePollTimer = null;
+      }
+
+      const prefix = data.autoArchived ? '[Auto-archived to Parquet first for safety] ' : '';
+      if (data.isDryRun) {
         document.querySelector('[data-testid="dryrun-section"]').style.display = 'block';
         document.querySelector('[data-testid="dryrun-summary"]').textContent =
           `DRY-RUN completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
-        document.querySelector('[data-testid="dryrun-table-body"]').innerHTML = data.tables.map(t =>
+        document.querySelector('[data-testid="dryrun-table-body"]').innerHTML = (data.tables || []).map(t =>
           `<tr><td><strong>${t.tableName}</strong></td><td><span class="status-pill">${t.status}</span></td><td>${t.rowsPurged.toLocaleString()}</td><td>${t.durationSeconds.toFixed(2)}s</td></tr>`
         ).join('');
         markStepDone(3);
         setBusy('Dry-Run Complete');
       } else {
         document.querySelector('[data-testid="purge-section"]').style.display = 'block';
-        document.querySelector('[data-testid="purge-summary"]').textContent =
-          `${prefix}LIVE PURGE completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`;
-        document.querySelector('[data-testid="purge-table-body"]').innerHTML = data.tables.map(t =>
+        document.querySelector('[data-testid="purge-summary"]').textContent = data.completedSuccessfully
+          ? `${prefix}LIVE PURGE completed: ${data.totalRowsPurged.toLocaleString()} rows in ${data.totalDurationSeconds.toFixed(2)}s`
+          : `LIVE PURGE failed: ${data.errorMessage || 'Unknown error'}`;
+        document.querySelector('[data-testid="purge-table-body"]').innerHTML = (data.tables || []).map(t =>
           `<tr><td><strong>${t.tableName}</strong></td><td><span class="status-pill">${t.status}</span></td><td>${t.rowsPurged.toLocaleString()}</td><td>${t.durationSeconds.toFixed(2)}s</td></tr>`
         ).join('');
         await loadArchives();
-        markStepDone(4);
-        setBusy('Live Purge Complete');
+        if (data.completedSuccessfully) markStepDone(4);
+        setBusy(data.completedSuccessfully ? 'Live Purge Complete' : 'Live Purge Failed');
       }
       await loadStatus();
     }
@@ -912,6 +944,11 @@ internal static class CockpitHtml
     }
 
     loadStatus();
+    pollPurgeJob().then(() => {
+      fetch('/api/purge/job').then(r => r.json()).then(j => {
+        if (j && j.status === 'RUNNING') startPurgePolling();
+      });
+    });
   </script>
 </body>
 </html>

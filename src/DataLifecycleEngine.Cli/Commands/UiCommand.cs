@@ -49,11 +49,30 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         WriteIndented = false
     };
 
+    private sealed class PurgeJobStatus
+    {
+        public string JobId { get; set; } = string.Empty;
+        public string PolicyName { get; set; } = string.Empty;
+        public string Status { get; set; } = "IDLE"; // IDLE | RUNNING | COMPLETED | FAILED
+        public bool IsDryRun { get; set; }
+        public bool AutoArchived { get; set; }
+        public string PhaseLabel { get; set; } = string.Empty;
+        public string CurrentTable { get; set; } = string.Empty;
+        public long TotalRowsPurged { get; set; }
+        public double LogSpacePercent { get; set; }
+        public double TotalDurationSeconds { get; set; }
+        public bool CompletedSuccessfully { get; set; }
+        public string? ErrorMessage { get; set; }
+        public List<object> Tables { get; set; } = new();
+    }
+
     private sealed class CockpitState
     {
         public RetentionConfiguration Config { get; set; } = new();
         public int ActivePolicyIndex { get; set; } = 0;
         public PurgeRunResult? LastPurgeResult { get; set; }
+        public PurgeJobStatus? ActiveJob { get; set; }
+        public object JobLock { get; } = new();
     }
 
     public override async Task<int> ExecuteAsync(CommandContext context, UiCommandSettings settings, CancellationToken cancellationToken)
@@ -504,59 +523,137 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             return;
         }
 
+        if (method == "GET" && path == "/api/purge/job")
+        {
+            PurgeJobStatus snapshot;
+            lock (state.JobLock)
+            {
+                snapshot = state.ActiveJob ?? new PurgeJobStatus { Status = "IDLE" };
+            }
+            await WriteJsonAsync(ctx.Response, 200, snapshot);
+            return;
+        }
+
         if (method == "POST" && (path == "/api/purge/dry-run" || path == "/api/purge/live"))
         {
             bool isDryRun = path == "/api/purge/dry-run";
-            var inspector = CreateInspector(config.TargetDatabase.Driver);
-            var vitalsMonitor = CreateVitalsMonitor(config.TargetDatabase.Driver);
-            var fks = await inspector.GetForeignKeysAsync(config.TargetDatabase.ConnectionString, ct);
-            var plan = TopologicalSorter.ComputeDeletionOrder(CollectInvolvedTables(policy), fks);
-
-            bool autoArchived = false;
-            if (!isDryRun && !HasParquetArchives(config, policy))
+            bool alreadyRunning = false;
+            PurgeJobStatus job;
+            lock (state.JobLock)
             {
-                var sink = StorageSinkFactory.CreateSink(config.StorageSink);
-                var archiver = new CascadeArchiver(new ParquetArchiver(sink));
-                await archiver.ArchivePolicyCascadeAsync(config.TargetDatabase.ConnectionString, policy, plan, ct);
-                autoArchived = true;
+                if (state.ActiveJob != null && state.ActiveJob.Status == "RUNNING")
+                {
+                    alreadyRunning = true;
+                    job = state.ActiveJob;
+                }
+                else
+                {
+                    job = new PurgeJobStatus
+                    {
+                        JobId = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+                        PolicyName = policy.Name,
+                        Status = "RUNNING",
+                        IsDryRun = isDryRun,
+                        PhaseLabel = isDryRun ? "Simulating dry-run..." : "Starting background purge..."
+                    };
+                    state.ActiveJob = job;
+                }
             }
 
-            var purger = new AdaptiveCascadePurger(vitalsMonitor, new SqliteCheckpointStore());
-
-            var runResult = await purger.PurgeCascadeAsync(
-                config.TargetDatabase.ConnectionString,
-                policy,
-                plan,
-                new PurgeOptions
-                {
-                    BatchSize = config.SafetyThresholds.MaxBatchSize,
-                    ThrottlePauseMs = config.SafetyThresholds.ThrottlePauseMs,
-                    MaxTransactionLogPercent = config.SafetyThresholds.MaxTransactionLogPercent,
-                    DryRun = isDryRun
-                },
-                ct);
-
-            if (!isDryRun)
+            if (alreadyRunning)
             {
-                state.LastPurgeResult = runResult;
+                await WriteJsonAsync(ctx.Response, 409, new { error = "A purge job is already running in the background.", job });
+                return;
             }
 
-            await WriteJsonAsync(ctx.Response, 200, new
+            // Capture snapshot of policy/config for background execution
+            var jobConfig = config;
+            var jobPolicy = policy;
+
+            _ = Task.Run(async () =>
             {
-                runResult.PolicyName,
-                runResult.IsDryRun,
-                autoArchived,
-                runResult.CompletedSuccessfully,
-                runResult.TotalRowsPurged,
-                totalDurationSeconds = runResult.TotalDuration.TotalSeconds,
-                tables = runResult.TableResults.Select(t => new
+                try
                 {
-                    t.TableName,
-                    t.Status,
-                    t.RowsPurged,
-                    durationSeconds = t.Duration.TotalSeconds
-                })
-            });
+                    var inspector = CreateInspector(jobConfig.TargetDatabase.Driver);
+                    var vitalsMonitor = CreateVitalsMonitor(jobConfig.TargetDatabase.Driver);
+                    var fks = await inspector.GetForeignKeysAsync(jobConfig.TargetDatabase.ConnectionString, ct);
+                    var plan = TopologicalSorter.ComputeDeletionOrder(CollectInvolvedTables(jobPolicy), fks);
+
+                    if (!isDryRun && !HasParquetArchives(jobConfig, jobPolicy))
+                    {
+                        lock (state.JobLock) { job.PhaseLabel = "Auto-archiving to Parquet before purge..."; }
+                        var sink = StorageSinkFactory.CreateSink(jobConfig.StorageSink);
+                        var archiver = new CascadeArchiver(new ParquetArchiver(sink));
+                        await archiver.ArchivePolicyCascadeAsync(jobConfig.TargetDatabase.ConnectionString, jobPolicy, plan, ct);
+                        lock (state.JobLock) { job.AutoArchived = true; }
+                    }
+
+                    var purger = new AdaptiveCascadePurger(vitalsMonitor, new SqliteCheckpointStore());
+                    purger.OnBatchCompleted += (tbl, batchRows, vitals) =>
+                    {
+                        lock (state.JobLock)
+                        {
+                            job.CurrentTable = tbl;
+                            job.TotalRowsPurged += batchRows;
+                            job.LogSpacePercent = vitals.UsedLogSpacePercent;
+                            job.PhaseLabel = $"Purging {tbl} ({job.TotalRowsPurged:N0} rows | Log: {vitals.UsedLogSpacePercent:F1}%)";
+                        }
+                    };
+                    purger.OnThrottled += (tbl, vitals) =>
+                    {
+                        lock (state.JobLock)
+                        {
+                            job.LogSpacePercent = vitals.UsedLogSpacePercent;
+                            job.PhaseLabel = $"Throttled on {tbl} (Log: {vitals.UsedLogSpacePercent:F1}% > {jobConfig.SafetyThresholds.MaxTransactionLogPercent:F0}%)";
+                        }
+                    };
+
+                    var runResult = await purger.PurgeCascadeAsync(
+                        jobConfig.TargetDatabase.ConnectionString,
+                        jobPolicy,
+                        plan,
+                        new PurgeOptions
+                        {
+                            BatchSize = jobConfig.SafetyThresholds.MaxBatchSize,
+                            ThrottlePauseMs = jobConfig.SafetyThresholds.ThrottlePauseMs,
+                            MaxTransactionLogPercent = jobConfig.SafetyThresholds.MaxTransactionLogPercent,
+                            DryRun = isDryRun
+                        },
+                        ct);
+
+                    lock (state.JobLock)
+                    {
+                        if (!isDryRun) state.LastPurgeResult = runResult;
+                        job.CompletedSuccessfully = runResult.CompletedSuccessfully;
+                        job.TotalRowsPurged = runResult.TotalRowsPurged;
+                        job.TotalDurationSeconds = runResult.TotalDuration.TotalSeconds;
+                        job.ErrorMessage = runResult.ErrorMessage;
+                        job.Tables = runResult.TableResults.Select(t => (object)new
+                        {
+                            t.TableName,
+                            t.Status,
+                            t.RowsPurged,
+                            durationSeconds = t.Duration.TotalSeconds
+                        }).ToList();
+                        job.Status = runResult.CompletedSuccessfully ? "COMPLETED" : "FAILED";
+                        job.PhaseLabel = runResult.CompletedSuccessfully
+                            ? (isDryRun ? "Dry-Run Complete" : "Live Purge Complete")
+                            : $"Failed: {runResult.ErrorMessage}";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (state.JobLock)
+                    {
+                        job.Status = "FAILED";
+                        job.CompletedSuccessfully = false;
+                        job.ErrorMessage = ex.Message;
+                        job.PhaseLabel = $"Failed: {ex.Message}";
+                    }
+                }
+            }, ct);
+
+            await WriteJsonAsync(ctx.Response, 202, job);
             return;
         }
 
