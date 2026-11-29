@@ -529,7 +529,11 @@ internal static class CockpitHtml
         setBusy('Restore Failed');
         return;
       }
-      el.innerHTML = `<div class="ok-box" data-testid="restore-status-box">✓ Restored <strong>${data.restoredCount.toLocaleString()}</strong> rows into <strong>${data.schema}.${data.tableName}</strong> from <span class="mono">${data.fileName}</span> (original IDs preserved).</div>`;
+      if (data.restoredCount === 0) {
+        el.innerHTML = `<div class="ok-box" data-testid="restore-status-box">✓ All records from <span class="mono">${data.fileName}</span> are already present in <strong>${data.schema}.${data.tableName}</strong> (0 duplicates inserted).</div>`;
+      } else {
+        el.innerHTML = `<div class="ok-box" data-testid="restore-status-box">✓ Restored <strong>${data.restoredCount.toLocaleString()}</strong> rows into <strong>${data.schema}.${data.tableName}</strong> from <span class="mono">${data.fileName}</span> (original IDs preserved).</div>`;
+      }
       setBusy('Restore Complete');
     }
 
