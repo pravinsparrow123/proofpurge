@@ -6,6 +6,7 @@
     <ProjectReference Include="..\DataLifecycleEngine.Archiver\DataLifecycleEngine.Archiver.csproj" />
     <ProjectReference Include="..\DataLifecycleEngine.Purger\DataLifecycleEngine.Purger.csproj" />
     <ProjectReference Include="..\DataLifecycleEngine.Audit\DataLifecycleEngine.Audit.csproj" />
+    <ProjectReference Include="..\DataLifecycleEngine.BlobStorage\DataLifecycleEngine.BlobStorage.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -22,7 +23,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>proofpurge</ToolCommandName>
     <PackageId>ProofPurge.Cli</PackageId>
-    <Version>1.0.10</Version>
+    <Version>1.1.0</Version>
     <Description>Enterprise Data Lifecycle &amp; Safe Purge Engine CLI</Description>
   </PropertyGroup>
 

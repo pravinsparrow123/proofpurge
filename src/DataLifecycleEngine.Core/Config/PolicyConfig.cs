@@ -19,6 +19,30 @@ public class RetentionConfiguration
 
     [YamlMember(Alias = "policies")]
     public List<RetentionPolicy> Policies { get; set; } = new();
+
+    [YamlMember(Alias = "blob_targets")]
+    public List<BlobTargetConfig> BlobTargets { get; set; } = new();
+}
+
+public class BlobTargetConfig
+{
+    [YamlMember(Alias = "name")]
+    public string Name { get; set; } = string.Empty;
+
+    [YamlMember(Alias = "source_directory")]
+    public string SourceDirectory { get; set; } = string.Empty;
+
+    [YamlMember(Alias = "extensions")]
+    public List<string> Extensions { get; set; } = new() { ".pdf", ".png", ".jpg", ".jpeg", ".mp4", ".trace", ".log" };
+
+    [YamlMember(Alias = "retention_cutoff")]
+    public string RetentionCutoff { get; set; } = "90d";
+
+    [YamlMember(Alias = "recursive")]
+    public bool Recursive { get; set; } = true;
+
+    [YamlMember(Alias = "archive_before_purge")]
+    public bool ArchiveBeforePurge { get; set; } = true;
 }
 
 public class TargetDatabaseConfig

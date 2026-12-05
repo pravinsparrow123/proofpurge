@@ -8,6 +8,7 @@ COPY ["src/DataLifecycleEngine.Catalog/DataLifecycleEngine.Catalog.csproj", "src
 COPY ["src/DataLifecycleEngine.Archiver/DataLifecycleEngine.Archiver.csproj", "src/DataLifecycleEngine.Archiver/"]
 COPY ["src/DataLifecycleEngine.Purger/DataLifecycleEngine.Purger.csproj", "src/DataLifecycleEngine.Purger/"]
 COPY ["src/DataLifecycleEngine.Audit/DataLifecycleEngine.Audit.csproj", "src/DataLifecycleEngine.Audit/"]
+COPY ["src/DataLifecycleEngine.BlobStorage/DataLifecycleEngine.BlobStorage.csproj", "src/DataLifecycleEngine.BlobStorage/"]
 COPY ["src/DataLifecycleEngine.Cli/DataLifecycleEngine.Cli.csproj", "src/DataLifecycleEngine.Cli/"]
 
 RUN dotnet restore "src/DataLifecycleEngine.Cli/DataLifecycleEngine.Cli.csproj"

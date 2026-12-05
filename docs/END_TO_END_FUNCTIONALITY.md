@@ -69,6 +69,16 @@ proofpurge ui --open
 | **`purge`** | Zero-lock micro-batch deletion (`--dry-run`, `--live`, `--resume`, `--certify`) | `proofpurge purge --live --force --certify -c retention-policy.yaml` |
 | **`restore`** | Idempotent 1-table restore from Parquet with identity preservation | `proofpurge restore -f <file.parquet> -t Accounts -c retention-policy.yaml` |
 | **`certify`** | Generates or verifies signed JSON & QuestPDF audit certificates | `proofpurge certify --verify <file.audit.json>` |
+| **`blobs`** | Scans, archives (ZIP+SHA256), purges & restores PDF/image/video/trace files | `proofpurge blobs -a scan --dir ./uploads` |
+
+---
+
+## 4B. Separate Blob & File Storage Module (`DataLifecycleEngine.BlobStorage`)
+
+For unstructured files (PDFs, images, videos, trace & log files) stored on disk or NAS:
+* **Decoupled Project:** `src/DataLifecycleEngine.BlobStorage` (`BlobLifecycleEngine`).
+* **Web Cockpit Modal (`📦 Blob & File Storage`):** Configure folder path, extensions (`.pdf, .png, .jpg, .mp4, .trace, .log`), and age cutoff (`90d`), then run **Scan**, **Archive ZIP**, **Dry-Run**, **Live Purge**, or **Restore Files**.
+* **Safety & Idempotency:** Auto-archives matching files into compressed `.blobs.zip` with SHA-256 checksums before live deletion, and restores only missing/deleted files without overwriting existing ones.
 
 ---
 

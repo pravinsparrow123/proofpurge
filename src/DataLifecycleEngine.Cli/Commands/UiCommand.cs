@@ -15,6 +15,7 @@ using DataLifecycleEngine.Archiver.Storage;
 using DataLifecycleEngine.Audit;
 using DataLifecycleEngine.Audit.Cryptography;
 using DataLifecycleEngine.Audit.Generators;
+using DataLifecycleEngine.BlobStorage;
 using DataLifecycleEngine.Catalog;
 using DataLifecycleEngine.Core;
 using DataLifecycleEngine.Core.Config;
@@ -751,6 +752,76 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 pdfFileName = Path.GetFileName(pdfPath)
             });
             return;
+        }
+
+        if (method == "GET" && path == "/api/blobs")
+        {
+            var firstBlob = config.BlobTargets.FirstOrDefault() ?? new BlobTargetConfig
+            {
+                Name = "media_and_traces",
+                SourceDirectory = "./blob-demo",
+                Extensions = new List<string> { ".pdf", ".png", ".jpg", ".mp4", ".trace", ".log" },
+                RetentionCutoff = "90d"
+            };
+            await WriteJsonAsync(ctx.Response, 200, new
+            {
+                name = firstBlob.Name,
+                sourceDirectory = firstBlob.SourceDirectory,
+                extensions = string.Join(", ", firstBlob.Extensions),
+                retentionCutoff = firstBlob.RetentionCutoff,
+                archiveBeforePurge = firstBlob.ArchiveBeforePurge
+            });
+            return;
+        }
+
+        if (method == "POST" && path.StartsWith("/api/blobs/"))
+        {
+            using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+            var r = doc.RootElement;
+            var rule = new BlobTargetConfig
+            {
+                Name = r.TryGetProperty("name", out var n) && !string.IsNullOrWhiteSpace(n.GetString()) ? n.GetString()! : "media_and_traces",
+                SourceDirectory = r.TryGetProperty("sourceDirectory", out var sd) ? (sd.GetString() ?? "./blob-demo") : "./blob-demo",
+                Extensions = (r.TryGetProperty("extensions", out var ex) ? (ex.GetString() ?? ".pdf,.png,.mp4,.trace") : ".pdf,.png,.mp4,.trace")
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
+                RetentionCutoff = r.TryGetProperty("retentionCutoff", out var rc) && !string.IsNullOrWhiteSpace(rc.GetString()) ? rc.GetString()! : "90d",
+                ArchiveBeforePurge = true
+            };
+
+            if (path == "/api/blobs/save")
+            {
+                config.BlobTargets.Clear();
+                config.BlobTargets.Add(rule);
+                PolicyLoader.SaveToFile(configPath, config);
+                await WriteJsonAsync(ctx.Response, 200, new { message = "Blob storage rule saved." });
+                return;
+            }
+
+            var blobEngine = new BlobLifecycleEngine(config.StorageSink.LocalPath);
+            if (path == "/api/blobs/scan")
+            {
+                var scan = blobEngine.Scan(rule);
+                await WriteJsonAsync(ctx.Response, 200, scan);
+                return;
+            }
+            if (path == "/api/blobs/archive")
+            {
+                var arch = await blobEngine.ArchiveAsync(rule, ct);
+                await WriteJsonAsync(ctx.Response, 200, arch);
+                return;
+            }
+            if (path == "/api/blobs/dry-run" || path == "/api/blobs/purge")
+            {
+                var purge = await blobEngine.PurgeAsync(rule, dryRun: path == "/api/blobs/dry-run", ct);
+                await WriteJsonAsync(ctx.Response, 200, purge);
+                return;
+            }
+            if (path == "/api/blobs/restore")
+            {
+                var restore = blobEngine.Restore(rule);
+                await WriteJsonAsync(ctx.Response, 200, restore);
+                return;
+            }
         }
 
         if (method == "GET" && path == "/api/certificates/download")

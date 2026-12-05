@@ -33,6 +33,9 @@ public static class Program
 
             config.AddCommand<UiCommand>("ui")
                 .WithDescription("Launches the ProofPurge Web Cockpit dashboard for interactive demo and monitoring.");
+
+            config.AddCommand<BlobsCommand>("blobs")
+                .WithDescription("Scans, archives, purges, and restores unstructured files & blobs (PDFs, images, videos, traces).");
         });
 
         return await app.RunAsync(args);

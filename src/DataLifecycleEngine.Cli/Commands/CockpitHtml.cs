@@ -253,6 +253,7 @@ internal static class CockpitHtml
     </div>
     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
       <button class="btn-ghost btn-sm" data-testid="btn-help" onclick="openModal('help-modal')">? Help</button>
+      <button class="btn-ghost btn-sm" data-testid="btn-blobs-modal" onclick="openBlobsModal()">📦 Blob &amp; File Storage</button>
       <button class="btn-ghost btn-sm" data-testid="btn-policies-modal" onclick="openPoliciesModal()">📋 All Policies (<span data-testid="policy-count">1</span>)</button>
       <button class="btn-ghost btn-sm" data-testid="btn-toggle-setup" onclick="openSetupModal()">⚙ Configure Rules</button>
     </div>
@@ -534,6 +535,43 @@ internal static class CockpitHtml
     </div>
   </div>
 
+  <!-- MODAL 4: BLOB & FILE STORAGE LIFECYCLE -->
+  <div class="modal-backdrop" id="blobs-modal" data-testid="blobs-modal" onclick="if(event.target===this) closeModal('blobs-modal')">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Blob &amp; File Storage Purging (PDF, Images, Videos, Traces)</h2>
+        <button class="btn-ghost btn-sm" data-testid="btn-close-blobs" onclick="closeModal('blobs-modal')">✕ Close</button>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="blob-name">Rule Name</label>
+          <input id="blob-name" data-testid="blob-name" type="text" value="media_and_traces" />
+        </div>
+        <div class="field" style="grid-column: span 2;">
+          <label for="blob-dir">Source Folder Path</label>
+          <input id="blob-dir" data-testid="blob-dir" type="text" value="./blob-demo" />
+        </div>
+        <div class="field" style="grid-column: span 2;">
+          <label for="blob-ext">File Extensions (comma-separated)</label>
+          <input id="blob-ext" data-testid="blob-ext" type="text" value=".pdf, .png, .jpg, .mp4, .trace, .log" />
+        </div>
+        <div class="field">
+          <label for="blob-cutoff">Age Cutoff (e.g. 90d, 1y)</label>
+          <input id="blob-cutoff" data-testid="blob-cutoff" type="text" value="90d" />
+        </div>
+      </div>
+      <div style="margin-top:14px; display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn-ghost btn-sm" data-testid="btn-blob-save" onclick="runBlobAction('save')">Save Rule</button>
+        <button class="btn-scan btn-sm" data-testid="btn-blob-scan" onclick="runBlobAction('scan')">1. Scan Files</button>
+        <button class="btn-archive btn-sm" data-testid="btn-blob-archive" onclick="runBlobAction('archive')">2. Archive ZIP</button>
+        <button class="btn-dry btn-sm" data-testid="btn-blob-dry" onclick="runBlobAction('dry-run')">3. Dry-Run</button>
+        <button class="btn-live btn-sm" data-testid="btn-blob-purge" onclick="runBlobAction('purge')">4. Live Purge</button>
+        <button class="btn-restore btn-sm" data-testid="btn-blob-restore" onclick="runBlobAction('restore')">↻ Restore Files</button>
+      </div>
+      <div data-testid="blob-result" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
   <script>
     let currentStep = 1;
     let latestCertJsonPath = null;
@@ -556,6 +594,49 @@ internal static class CockpitHtml
 
     function openModal(id) { document.getElementById(id).classList.add('open'); }
     function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    async function openBlobsModal() {
+      const res = await fetch('/api/blobs');
+      const b = await res.json();
+      document.getElementById('blob-name').value = b.name || 'media_and_traces';
+      document.getElementById('blob-dir').value = b.sourceDirectory || './blob-demo';
+      document.getElementById('blob-ext').value = b.extensions || '.pdf, .png, .jpg, .mp4, .trace, .log';
+      document.getElementById('blob-cutoff').value = b.retentionCutoff || '90d';
+      openModal('blobs-modal');
+    }
+
+    async function runBlobAction(action) {
+      const payload = {
+        name: document.getElementById('blob-name').value,
+        sourceDirectory: document.getElementById('blob-dir').value,
+        extensions: document.getElementById('blob-ext').value,
+        retentionCutoff: document.getElementById('blob-cutoff').value
+      };
+      const res = await fetch(`/api/blobs/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      const box = document.querySelector('[data-testid="blob-result"]');
+      if (!res.ok) {
+        box.innerHTML = `<div class="warn-box">✗ ${d.error || 'Operation failed'}</div>`;
+        return;
+      }
+      if (action === 'save') {
+        box.innerHTML = `<div class="ok-box">✓ ${d.message}</div>`;
+      } else if (action === 'scan') {
+        const extSummary = Object.entries(d.countByExtension || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'None';
+        box.innerHTML = `<div class="ok-box"><strong>Scan:</strong> ${d.fileCount.toLocaleString()} files (${(d.totalSizeBytes / 1048576).toFixed(2)} MB) matching cutoff.<br/><span style="color:var(--muted);">${extSummary}</span></div>`;
+      } else if (action === 'archive') {
+        box.innerHTML = `<div class="ok-box">✓ Archived ${d.fileCount.toLocaleString()} files to <span class="mono">${d.archiveZipPath}</span><br/>SHA-256: <span class="mono">${d.sha256Checksum}</span></div>`;
+      } else if (action === 'dry-run' || action === 'purge') {
+        const tag = d.isDryRun ? 'DRY-RUN' : (d.autoArchived ? '[Auto-Archived] LIVE PURGE' : 'LIVE PURGE');
+        box.innerHTML = `<div class="ok-box">✓ <strong>${tag}:</strong> ${d.filesDeleted.toLocaleString()} files (${(d.bytesFreed / 1048576).toFixed(2)} MB) in ${d.duration ? '' : ''}${(d.filesDeleted >= 0 ? 'completed' : '')}.</div>`;
+      } else if (action === 'restore') {
+        box.innerHTML = `<div class="ok-box">✓ Restored <strong>${d.filesRestored.toLocaleString()}</strong> deleted files (skipped ${d.filesSkippedExisting.toLocaleString()} existing).</div>`;
+      }
+    }
 
     async function openSetupModal() {
       document.querySelector('[data-testid="config-save-msg"]').textContent = '';
