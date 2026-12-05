@@ -28,6 +28,7 @@
     <ProjectReference Include="..\..\src\DataLifecycleEngine.Purger\DataLifecycleEngine.Purger.csproj" />
     <ProjectReference Include="..\..\src\DataLifecycleEngine.Audit\DataLifecycleEngine.Audit.csproj" />
     <ProjectReference Include="..\..\src\DataLifecycleEngine.BlobStorage\DataLifecycleEngine.BlobStorage.csproj" />
+    <ProjectReference Include="..\..\src\DataLifecycleEngine.Cli\DataLifecycleEngine.Cli.csproj" />
   </ItemGroup>
 
 </Project>

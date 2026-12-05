@@ -22,6 +22,15 @@ public class RetentionConfiguration
 
     [YamlMember(Alias = "blob_targets")]
     public List<BlobTargetConfig> BlobTargets { get; set; } = new();
+
+    [YamlMember(Alias = "audit")]
+    public AuditConfig Audit { get; set; } = new();
+}
+
+public class AuditConfig
+{
+    [YamlMember(Alias = "signing_key")]
+    public string? SigningKey { get; set; }
 }
 
 public class BlobTargetConfig
@@ -43,6 +52,18 @@ public class BlobTargetConfig
 
     [YamlMember(Alias = "archive_before_purge")]
     public bool ArchiveBeforePurge { get; set; } = true;
+
+    [YamlMember(Alias = "provider")]
+    public string Provider { get; set; } = "local"; // local | azure
+
+    [YamlMember(Alias = "container")]
+    public string? Container { get; set; }
+
+    [YamlMember(Alias = "prefix")]
+    public string? Prefix { get; set; }
+
+    [YamlMember(Alias = "access_tier")]
+    public string? AccessTier { get; set; }
 }
 
 public class TargetDatabaseConfig
@@ -73,6 +94,18 @@ public class StorageSinkConfig
 
     [YamlMember(Alias = "compression")]
     public string Compression { get; set; } = "snappy"; // snappy | zstd | gzip
+
+    [YamlMember(Alias = "azure_connection_string")]
+    public string? AzureConnectionString { get; set; }
+
+    [YamlMember(Alias = "account_url")]
+    public string? AccountUrl { get; set; }
+
+    [YamlMember(Alias = "container")]
+    public string? Container { get; set; }
+
+    [YamlMember(Alias = "access_tier")]
+    public string? AccessTier { get; set; } // Hot | Cool | Archive
 }
 
 public class SafetyThresholdsConfig
@@ -115,6 +148,30 @@ public class RetentionPolicy
 
     [YamlMember(Alias = "cascade_children")]
     public List<CascadeChild> CascadeChildren { get; set; } = new();
+
+    [YamlMember(Alias = "linked_blob_columns")]
+    public List<LinkedBlobColumnConfig> LinkedBlobColumns { get; set; } = new();
+}
+
+public class LinkedBlobColumnConfig
+{
+    [YamlMember(Alias = "table")]
+    public string Table { get; set; } = string.Empty;
+
+    [YamlMember(Alias = "path_column")]
+    public string PathColumn { get; set; } = string.Empty;
+
+    [YamlMember(Alias = "provider")]
+    public string Provider { get; set; } = "local"; // local | azure
+
+    [YamlMember(Alias = "container")]
+    public string? Container { get; set; }
+
+    [YamlMember(Alias = "prefix")]
+    public string? Prefix { get; set; }
+
+    [YamlMember(Alias = "base_directory")]
+    public string? BaseDirectory { get; set; }
 }
 
 public class CascadeChild

@@ -27,6 +27,18 @@ public class BlobsCommandSettings : CommandSettings
     [Description("Optional ad-hoc source directory (overrides YAML blob_targets).")]
     public string? DirectoryPath { get; set; }
 
+    [CommandOption("--provider <PROVIDER>")]
+    [Description("Storage provider: local (default) or azure.")]
+    public string? Provider { get; set; }
+
+    [CommandOption("--container <NAME>")]
+    [Description("Azure Blob container name when --provider azure is used.")]
+    public string? Container { get; set; }
+
+    [CommandOption("--prefix <PREFIX>")]
+    [Description("Virtual folder prefix inside the Azure Blob container.")]
+    public string? Prefix { get; set; }
+
     [CommandOption("--ext <EXTENSIONS>")]
     [Description("Comma-separated extensions (e.g. .pdf,.png,.mp4,.trace).")]
     public string? Extensions { get; set; }
@@ -38,6 +50,10 @@ public class BlobsCommandSettings : CommandSettings
     [CommandOption("--force")]
     [Description("Bypass confirmation prompt on live blob purge.")]
     public bool Force { get; set; }
+
+    [CommandOption("-f|--file <PATH>")]
+    [Description("Explicit .blobs.zip archive file path to restore from (optional; defaults to latest snapshot).")]
+    public string? ArchiveFile { get; set; }
 }
 
 public class BlobsCommand : AsyncCommand<BlobsCommandSettings>
@@ -54,15 +70,32 @@ public class BlobsCommand : AsyncCommand<BlobsCommandSettings>
             return 1;
         }
 
+        StorageSinkConfig? sinkConfig = null;
         string archiveBase = "./archives";
         var rules = new List<BlobTargetConfig>();
 
-        if (!string.IsNullOrWhiteSpace(settings.DirectoryPath))
+        if (File.Exists(settings.ConfigPath))
         {
+            var cfg = PolicyLoader.LoadFromFile(settings.ConfigPath);
+            sinkConfig = cfg.StorageSink;
+            archiveBase = cfg.StorageSink.LocalPath;
+            if (string.IsNullOrWhiteSpace(settings.DirectoryPath) && string.IsNullOrWhiteSpace(settings.Container))
+                rules.AddRange(cfg.BlobTargets);
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.DirectoryPath) || !string.IsNullOrWhiteSpace(settings.Container))
+        {
+            string provider = !string.IsNullOrWhiteSpace(settings.Provider)
+                ? settings.Provider
+                : (!string.IsNullOrWhiteSpace(settings.Container) ? "azure" : "local");
+
             rules.Add(new BlobTargetConfig
             {
                 Name = "adhoc_blob_rule",
-                SourceDirectory = settings.DirectoryPath,
+                Provider = provider,
+                SourceDirectory = settings.DirectoryPath ?? string.Empty,
+                Container = settings.Container,
+                Prefix = settings.Prefix,
                 Extensions = string.IsNullOrWhiteSpace(settings.Extensions)
                     ? new List<string> { ".pdf", ".png", ".jpg", ".jpeg", ".mp4", ".trace", ".log" }
                     : settings.Extensions.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
@@ -70,31 +103,33 @@ public class BlobsCommand : AsyncCommand<BlobsCommandSettings>
                 ArchiveBeforePurge = true
             });
         }
-        else if (File.Exists(settings.ConfigPath))
-        {
-            var cfg = PolicyLoader.LoadFromFile(settings.ConfigPath);
-            archiveBase = cfg.StorageSink.LocalPath;
-            rules.AddRange(cfg.BlobTargets);
-        }
 
         if (rules.Count == 0)
         {
-            AnsiConsole.MarkupLine("[yellow]No blob_targets configured. Pass --dir <FOLDER> or add blob_targets in your YAML config.[/]");
+            AnsiConsole.MarkupLine("[yellow]No blob_targets configured. Pass --dir <FOLDER> or --provider azure --container <NAME>, or add blob_targets in your YAML config.[/]");
             return 0;
         }
 
-        var engine = new BlobLifecycleEngine(archiveBase);
         string action = settings.Action.Trim().ToLowerInvariant();
 
         foreach (var rule in rules)
         {
-            AnsiConsole.Write(new Rule($"[yellow]Blob Rule: {Markup.Escape(rule.Name)} ({Markup.Escape(rule.SourceDirectory)})[/]").LeftJustified());
+            var sourceProvider = BlobLifecycleEngine.CreateSourceProvider(rule, sinkConfig);
+            var archiveProvider = sinkConfig != null
+                ? DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.CreateArchiveProvider(sinkConfig)
+                : new DataLifecycleEngine.Core.Storage.LocalFileStorageProvider(archiveBase);
+            var engine = new BlobLifecycleEngine(sourceProvider, archiveProvider, archiveBase);
+
+            string targetLabel = rule.Provider.Equals("azure", StringComparison.OrdinalIgnoreCase)
+                ? $"azure://{rule.Container}/{rule.Prefix}".TrimEnd('/')
+                : rule.SourceDirectory;
+            AnsiConsole.Write(new Rule($"[yellow]Blob Rule: {Markup.Escape(rule.Name)} ({Markup.Escape(targetLabel)})[/]").LeftJustified());
 
             switch (action)
             {
                 case "scan":
                 {
-                    var scan = engine.Scan(rule);
+                    var scan = await engine.ScanAsync(rule, cancellationToken);
                     var table = new Table().Border(TableBorder.Rounded);
                     table.AddColumn("Extension");
                     table.AddColumn("Matching Files");
@@ -118,7 +153,7 @@ public class BlobsCommand : AsyncCommand<BlobsCommandSettings>
                 case "purge":
                 {
                     bool dryRun = action == "dry-run";
-                    if (!dryRun && !settings.Force && !AnsiConsole.Confirm($"[red]Delete matching files in '{Markup.Escape(rule.SourceDirectory)}'?[/]", false))
+                    if (!dryRun && !settings.Force && !AnsiConsole.Confirm($"[red]Delete matching files in '{Markup.Escape(targetLabel)}'?[/]", false))
                     {
                         AnsiConsole.MarkupLine("[grey]Skipped.[/]");
                         continue;
@@ -130,7 +165,7 @@ public class BlobsCommand : AsyncCommand<BlobsCommandSettings>
                 }
                 case "restore":
                 {
-                    var res = engine.Restore(rule);
+                    var res = await engine.RestoreAsync(rule, settings.ArchiveFile, cancellationToken);
                     AnsiConsole.MarkupLine($"[green]✓ Restored {res.FilesRestored:N0} files[/] (skipped {res.FilesSkippedExisting:N0} already present) from [cyan]{Markup.Escape(res.ArchiveZipPath)}[/].\n");
                     break;
                 }

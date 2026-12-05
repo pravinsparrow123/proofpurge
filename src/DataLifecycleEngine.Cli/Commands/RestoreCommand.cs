@@ -47,25 +47,41 @@ public class RestoreCommand : AsyncCommand<RestoreCommandSettings>
 
         var config = PolicyLoader.LoadFromFile(settings.ConfigPath);
         var storageSink = StorageSinkFactory.CreateSink(config.StorageSink);
-        var restorer = new ParquetRestorer(storageSink);
+        var restorer = new ParquetRestorer(storageSink, config.TargetDatabase.Driver);
+        restorer.OnWarning += warn => AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(warn)}[/]");
 
-        AnsiConsole.MarkupLine($"[grey]Target Table:[/] [bold]{settings.Schema}.{settings.Table}[/]");
+        string schema = settings.Schema;
+        if (schema == "dbo" &&
+            (config.TargetDatabase.Driver.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
+             config.TargetDatabase.Driver.Equals("postgresql", StringComparison.OrdinalIgnoreCase) ||
+             config.TargetDatabase.Driver.Equals("npgsql", StringComparison.OrdinalIgnoreCase)))
+        {
+            schema = "public";
+        }
+
+        AnsiConsole.MarkupLine($"[grey]Target Table:[/] [bold]{schema}.{settings.Table}[/]");
         AnsiConsole.MarkupLine($"[grey]Source Archive:[/] [blue]{settings.ArchiveFile}[/]\n");
 
         long restoredCount = 0;
         await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
-            .StartAsync("Restoring records into SQL Server with SqlBulkCopy...", async ctx =>
+            .StartAsync($"Restoring records into {config.TargetDatabase.Driver}...", async ctx =>
             {
                 restoredCount = await restorer.RestoreTableAsync(
                     config.TargetDatabase.ConnectionString,
                     settings.ArchiveFile,
                     settings.Table,
-                    settings.Schema,
+                    schema,
                     cancellationToken);
             });
 
         AnsiConsole.MarkupLine($"[green]✓ Successfully restored [bold]{restoredCount:N0}[/] records into table [[{Markup.Escape(settings.Table)}]] with identity preservation![/]");
+
+        int linkedRestored = await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.RestoreLinkedBlobsForTableAsync(
+            config, settings.Table, cancellationToken);
+        if (linkedRestored > 0)
+            AnsiConsole.MarkupLine($"[green]✓ Restored [bold]{linkedRestored:N0}[/] linked external blobs for table [[{Markup.Escape(settings.Table)}]].[/]");
+
         return 0;
     }
 }

@@ -13,6 +13,13 @@ public class TableColumnInfo
     public bool IsDateType { get; set; }
 }
 
+public record TableHazardWarning(
+    string TableName,
+    string HazardType,
+    string ObjectName,
+    string Description
+);
+
 public interface ICatalogInspector
 {
     Task<List<TableMetadata>> GetTablesAsync(string connectionString, CancellationToken ct = default);
@@ -20,4 +27,5 @@ public interface ICatalogInspector
     Task<List<TableColumnInfo>> GetTableColumnsAsync(string connectionString, CancellationToken ct = default);
     Task<long> GetRowCountAsync(string connectionString, string schema, string table, CancellationToken ct = default);
     Task<long> GetCandidateCountAsync(string connectionString, string schema, string table, string dateColumn, string cutoffInterval, string? whereClause, CancellationToken ct = default);
+    Task<List<TableHazardWarning>> GetTableHazardsAsync(string connectionString, IEnumerable<string> tableNames, CancellationToken ct = default);
 }

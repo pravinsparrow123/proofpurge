@@ -106,7 +106,9 @@ public class AdaptiveCascadePurger
                 }
 
                 // Live micro-batch delete execution
-                string deleteSql = BuildDeleteQuery(tableName, policy, rootWhere, options.BatchSize);
+                var selfFk = plan.SelfReferencingRelationships
+                    .FirstOrDefault(f => string.Equals(f.ChildTable, tableName, StringComparison.OrdinalIgnoreCase));
+                string deleteSql = BuildDeleteQuery(tableName, policy, rootWhere, options.BatchSize, selfFk);
                 long previouslyDeleted = (options.Resume && checkpoints.TryGetValue(tableName, out var prev)) ? prev.RowsDeleted : 0;
                 tableDeletedTotal = previouslyDeleted;
 
@@ -190,17 +192,26 @@ public class AdaptiveCascadePurger
         return result;
     }
 
-    public static string BuildDeleteQuery(string targetTable, RetentionPolicy policy, string rootWhere, int batchSize)
+    public static string BuildDeleteQuery(
+        string targetTable,
+        RetentionPolicy policy,
+        string rootWhere,
+        int batchSize,
+        ForeignKeyInfo? selfReferencingFk = null)
     {
+        string selfLeafFilter = selfReferencingFk != null
+            ? $" AND [{selfReferencingFk.ParentColumn}] NOT IN (SELECT [{selfReferencingFk.ChildColumn}] FROM [dbo].[{targetTable}] WHERE [{selfReferencingFk.ChildColumn}] IS NOT NULL)"
+            : string.Empty;
+
         if (string.Equals(targetTable, policy.RootTable, StringComparison.OrdinalIgnoreCase))
         {
-            return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE {rootWhere};";
+            return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE {rootWhere}{selfLeafFilter};";
         }
 
         var level1Child = policy.CascadeChildren.FirstOrDefault(c => string.Equals(c.Table, targetTable, StringComparison.OrdinalIgnoreCase));
         if (level1Child != null)
         {
-            return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE [{level1Child.ForeignKey}] IN (SELECT [Id] FROM [dbo].[{policy.RootTable}] WITH (NOLOCK) WHERE {rootWhere});";
+            return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE [{level1Child.ForeignKey}] IN (SELECT [Id] FROM [dbo].[{policy.RootTable}] WITH (NOLOCK) WHERE {rootWhere}){selfLeafFilter};";
         }
 
         foreach (var l1 in policy.CascadeChildren)
@@ -208,11 +219,13 @@ public class AdaptiveCascadePurger
             var l2 = l1.Children.FirstOrDefault(c => string.Equals(c.Table, targetTable, StringComparison.OrdinalIgnoreCase));
             if (l2 != null)
             {
-                return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE [{l2.ForeignKey}] IN (SELECT [Id] FROM [dbo].[{l1.Table}] WITH (NOLOCK) WHERE [{l1.ForeignKey}] IN (SELECT [Id] FROM [dbo].[{policy.RootTable}] WITH (NOLOCK) WHERE {rootWhere}));";
+                return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE [{l2.ForeignKey}] IN (SELECT [Id] FROM [dbo].[{l1.Table}] WITH (NOLOCK) WHERE [{l1.ForeignKey}] IN (SELECT [Id] FROM [dbo].[{policy.RootTable}] WITH (NOLOCK) WHERE {rootWhere})){selfLeafFilter};";
             }
         }
 
-        return $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}];";
+        return selfReferencingFk != null
+            ? $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}] WHERE 1=1{selfLeafFilter};"
+            : $"DELETE TOP (@BatchSize) FROM [dbo].[{targetTable}];";
     }
 
     public static string BuildDryRunCountQuery(string targetTable, RetentionPolicy policy, string rootWhere)

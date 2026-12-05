@@ -135,13 +135,18 @@ public class ScanCommand : AsyncCommand<ScanCommandSettings>
 
                     AnsiConsole.Write(tableGrid);
 
-                    // Display Missing Index Warnings
-                    if (plan.MissingIndexWarnings.Count > 0)
+                    // Display Missing Index Warnings & Hazard Warnings (Triggers / ON DELETE CASCADE)
+                    var hazards = await inspector.GetTableHazardsAsync(config.TargetDatabase.ConnectionString, involvedTables, cancellationToken);
+                    var allWarnings = plan.MissingIndexWarnings
+                        .Concat(hazards.Select(h => $"[{h.HazardType}] {h.Description}"))
+                        .ToList();
+
+                    if (allWarnings.Count > 0)
                     {
                         AnsiConsole.WriteLine();
-                        var warnPanel = new Panel(string.Join("\n", plan.MissingIndexWarnings.Select(w => $"[yellow]⚠ {w}[/]")))
+                        var warnPanel = new Panel(string.Join("\n", allWarnings.Select(w => $"[yellow]⚠ {Markup.Escape(w)}[/]")))
                         {
-                            Header = new PanelHeader("[bold yellow]Performance Warnings[/]"),
+                            Header = new PanelHeader("[bold yellow]Performance & Schema Hazard Warnings[/]"),
                             Border = BoxBorder.Rounded
                         };
                         AnsiConsole.Write(warnPanel);

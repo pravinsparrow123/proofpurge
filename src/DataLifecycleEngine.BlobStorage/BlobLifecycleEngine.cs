@@ -4,73 +4,96 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using DataLifecycleEngine.Core;
 using DataLifecycleEngine.Core.Config;
+using DataLifecycleEngine.Core.Storage;
 
 namespace DataLifecycleEngine.BlobStorage;
 
 /// <summary>
-/// Standalone module for scanning, archiving (ZIP + SHA-256), purging, and idempotently
-/// restoring unstructured blob/file storage (PDFs, images, videos, trace &amp; log files).
+/// Provider-agnostic engine for scanning, archiving (ZIP + SHA-256), purging, and idempotently
+/// restoring unstructured blob/file storage (PDFs, images, videos, trace &amp; log files) across
+/// local/NAS directories and Azure Blob Storage containers.
 /// </summary>
 public sealed class BlobLifecycleEngine
 {
+    private readonly IStorageProvider _archiveProvider;
+    private readonly IStorageProvider? _explicitSourceProvider;
     private readonly string _archiveBaseDir;
 
     public BlobLifecycleEngine(string archiveBaseDir = "./archives")
     {
         _archiveBaseDir = Path.GetFullPath(archiveBaseDir);
+        _archiveProvider = new LocalFileStorageProvider(_archiveBaseDir);
     }
 
-    public BlobScanResult Scan(BlobTargetConfig rule)
+    public BlobLifecycleEngine(IStorageProvider sourceProvider, IStorageProvider? archiveProvider = null, string archiveBaseDir = "./archives")
+    {
+        _explicitSourceProvider = sourceProvider ?? throw new ArgumentNullException(nameof(sourceProvider));
+        _archiveBaseDir = Path.GetFullPath(archiveBaseDir);
+        _archiveProvider = archiveProvider ?? new LocalFileStorageProvider(_archiveBaseDir);
+    }
+
+    public static IStorageProvider CreateSourceProvider(BlobTargetConfig rule, StorageSinkConfig? sinkConfig = null)
+    {
+        if (string.Equals(rule.Provider, "azure", StringComparison.OrdinalIgnoreCase))
+        {
+            string container = rule.Container ?? sinkConfig?.Container ?? sinkConfig?.Bucket ?? "proofpurge-blobs";
+            return AzureBlobStorageProvider.Create(
+                sinkConfig?.AzureConnectionString,
+                sinkConfig?.AccountUrl,
+                container,
+                rule.Prefix,
+                rule.AccessTier ?? sinkConfig?.AccessTier);
+        }
+
+        return new LocalFileStorageProvider(rule.SourceDirectory);
+    }
+
+    public BlobScanResult Scan(BlobTargetConfig rule) =>
+        ScanAsync(rule).GetAwaiter().GetResult();
+
+    public async Task<BlobScanResult> ScanAsync(BlobTargetConfig rule, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(rule);
 
         DateTime cutoffUtc = DateHelper.CalculateCutoffDate(rule.RetentionCutoff);
+        var sourceProvider = _explicitSourceProvider ?? CreateSourceProvider(rule);
+
         var result = new BlobScanResult
         {
             RuleName = rule.Name,
-            SourceDirectory = Path.GetFullPath(rule.SourceDirectory),
+            SourceDirectory = sourceProvider.ProviderName == "azure"
+                ? $"azure://{rule.Container}/{rule.Prefix}".TrimEnd('/')
+                : Path.GetFullPath(rule.SourceDirectory),
             CutoffUtc = cutoffUtc
         };
 
-        if (!Directory.Exists(result.SourceDirectory))
-        {
-            return result;
-        }
-
         var normalizedExts = NormalizeExtensions(rule.Extensions);
-        var searchOption = rule.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+        var objects = await sourceProvider.ListAsync(
+            sourceProvider.ProviderName == "azure" ? null : rule.SourceDirectory,
+            rule.Recursive,
+            ct);
 
-        foreach (var filePath in Directory.EnumerateFiles(result.SourceDirectory, "*", searchOption))
+        foreach (var obj in objects)
         {
-            var fi = new FileInfo(filePath);
-            string ext = fi.Extension.ToLowerInvariant();
-
-            if (!MatchesExtension(ext, normalizedExts))
-            {
-                continue;
-            }
-
-            if (fi.LastWriteTimeUtc >= cutoffUtc)
-            {
-                continue;
-            }
+            string ext = Path.GetExtension(obj.RelativePath).ToLowerInvariant();
+            if (!MatchesExtension(ext, normalizedExts)) continue;
+            if (obj.LastModifiedUtc >= cutoffUtc) continue;
 
             result.Candidates.Add(new BlobFileCandidate
             {
-                FullPath = fi.FullName,
-                RelativePath = Path.GetRelativePath(result.SourceDirectory, fi.FullName),
+                FullPath = obj.Path,
+                RelativePath = obj.RelativePath,
                 Extension = string.IsNullOrEmpty(ext) ? "(none)" : ext,
-                SizeBytes = fi.Length,
-                LastWriteUtc = fi.LastWriteTimeUtc
+                SizeBytes = obj.SizeBytes,
+                LastWriteUtc = obj.LastModifiedUtc
             });
 
             result.FileCount++;
-            result.TotalSizeBytes += fi.Length;
+            result.TotalSizeBytes += obj.SizeBytes;
 
             string extKey = string.IsNullOrEmpty(ext) ? "(none)" : ext;
             result.CountByExtension[extKey] = result.CountByExtension.GetValueOrDefault(extKey) + 1;
@@ -81,7 +104,7 @@ public sealed class BlobLifecycleEngine
 
     public async Task<BlobArchiveResult> ArchiveAsync(BlobTargetConfig rule, CancellationToken ct = default)
     {
-        var scan = Scan(rule);
+        var scan = await ScanAsync(rule, ct);
         if (scan.FileCount == 0)
         {
             return new BlobArchiveResult
@@ -95,34 +118,34 @@ public sealed class BlobLifecycleEngine
             };
         }
 
-        string blobArchiveDir = GetRuleArchiveDir(rule.Name);
-        Directory.CreateDirectory(blobArchiveDir);
+        var sourceProvider = _explicitSourceProvider ?? CreateSourceProvider(rule);
+        string zipRelPath = $"blobs/{SanitizeFileName(rule.Name)}/{SanitizeFileName(rule.Name)}_{DateTime.UtcNow:yyyyMMdd_HHmmss}.blobs.zip";
 
-        string zipName = $"{SanitizeFileName(rule.Name)}_{DateTime.UtcNow:yyyyMMdd_HHmmss}.blobs.zip";
-        string zipPath = Path.Combine(blobArchiveDir, zipName);
-
-        await using (var zipStream = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create))
+        await using var zipMem = new MemoryStream();
+        using (var archive = new ZipArchive(zipMem, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (var candidate in scan.Candidates)
             {
                 ct.ThrowIfCancellationRequested();
                 string entryName = candidate.RelativePath.Replace('\\', '/');
-                archive.CreateEntryFromFile(candidate.FullPath, entryName, CompressionLevel.Optimal);
+                var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+                await using var entryStream = entry.Open();
+                await using var srcStream = await sourceProvider.OpenReadAsync(candidate.FullPath, ct);
+                await srcStream.CopyToAsync(entryStream, ct);
             }
         }
 
-        string sha256 = await ComputeFileSha256Async(zipPath, ct);
-        var zipInfo = new FileInfo(zipPath);
+        zipMem.Position = 0;
+        var (location, checksum, compressedBytes) = await _archiveProvider.UploadAsync(zipRelPath, zipMem, rule.AccessTier, ct);
 
         return new BlobArchiveResult
         {
             RuleName = rule.Name,
             FileCount = scan.FileCount,
             OriginalSizeBytes = scan.TotalSizeBytes,
-            CompressedZipBytes = zipInfo.Length,
-            ArchiveZipPath = zipPath,
-            Sha256Checksum = sha256,
+            CompressedZipBytes = compressedBytes,
+            ArchiveZipPath = location,
+            Sha256Checksum = checksum,
             ArchivedAtUtc = DateTime.UtcNow
         };
     }
@@ -130,7 +153,7 @@ public sealed class BlobLifecycleEngine
     public async Task<BlobPurgeResult> PurgeAsync(BlobTargetConfig rule, bool dryRun, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var scan = Scan(rule);
+        var scan = await ScanAsync(rule, ct);
 
         if (dryRun || scan.FileCount == 0)
         {
@@ -145,9 +168,8 @@ public sealed class BlobLifecycleEngine
             };
         }
 
-        // Pre-Purge Safety Guard: ensure a ZIP backup exists before deleting blobs
         bool autoArchived = false;
-        string? archiveZip = GetLatestArchiveZip(rule.Name);
+        string? archiveZip = await GetLatestArchiveZipAsync(rule.Name, ct);
         if (rule.ArchiveBeforePurge && string.IsNullOrEmpty(archiveZip))
         {
             var archRes = await ArchiveAsync(rule, ct);
@@ -155,15 +177,15 @@ public sealed class BlobLifecycleEngine
             autoArchived = true;
         }
 
+        var sourceProvider = _explicitSourceProvider ?? CreateSourceProvider(rule);
         int deleted = 0;
         long bytesFreed = 0;
 
         foreach (var candidate in scan.Candidates)
         {
             ct.ThrowIfCancellationRequested();
-            if (File.Exists(candidate.FullPath))
+            if (await sourceProvider.DeleteAsync(candidate.FullPath, ct))
             {
-                File.Delete(candidate.FullPath);
                 deleted++;
                 bytesFreed += candidate.SizeBytes;
             }
@@ -182,57 +204,52 @@ public sealed class BlobLifecycleEngine
         };
     }
 
-    /// <summary>
-    /// Idempotently restores deleted blobs from the latest (or specified) ZIP archive back into SourceDirectory,
-    /// skipping any files that already exist on disk.
-    /// </summary>
-    public BlobRestoreResult Restore(BlobTargetConfig rule, string? explicitZipPath = null)
+    public BlobRestoreResult Restore(BlobTargetConfig rule, string? explicitZipPath = null) =>
+        RestoreAsync(rule, explicitZipPath).GetAwaiter().GetResult();
+
+    public async Task<BlobRestoreResult> RestoreAsync(BlobTargetConfig rule, string? explicitZipPath = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(rule);
 
         string? zipPath = !string.IsNullOrWhiteSpace(explicitZipPath)
-            ? Path.GetFullPath(explicitZipPath)
-            : GetLatestArchiveZip(rule.Name);
+            ? explicitZipPath
+            : await GetLatestArchiveZipAsync(rule.Name, ct);
 
-        if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
+        if (string.IsNullOrWhiteSpace(zipPath))
         {
-            throw new FileNotFoundException($"No blob archive ZIP found for rule '{rule.Name}'.");
+            throw new FileNotFoundException(
+                $"No blob archive ZIP found for rule '{rule.Name}'. Run 'proofpurge blobs -a archive' first or pass -f <path-to-archive.blobs.zip>.");
         }
 
-        string targetRoot = Path.GetFullPath(rule.SourceDirectory);
-        Directory.CreateDirectory(targetRoot);
-
+        var sourceProvider = _explicitSourceProvider ?? CreateSourceProvider(rule);
         int restored = 0;
         int skipped = 0;
         long bytesRestored = 0;
 
-        using var archive = ZipFile.OpenRead(zipPath);
+        await using var zipStream = (!string.IsNullOrWhiteSpace(explicitZipPath) && File.Exists(explicitZipPath))
+            ? File.OpenRead(explicitZipPath)
+            : await _archiveProvider.OpenReadAsync(zipPath, ct);
+        using var archive = new ZipArchive(zipStream, ZipArchiveMode.Read);
+
         foreach (var entry in archive.Entries)
         {
-            if (string.IsNullOrEmpty(entry.Name))
-            {
-                continue;
-            }
+            if (string.IsNullOrEmpty(entry.Name)) continue;
 
-            string destPath = Path.GetFullPath(Path.Combine(targetRoot, entry.FullName));
-            if (!destPath.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))
-            {
+            if (entry.FullName.Contains(".."))
                 throw new InvalidOperationException($"Unsafe archive entry path detected: {entry.FullName}");
-            }
 
-            if (File.Exists(destPath))
+            if (await sourceProvider.ExistsAsync(entry.FullName, ct))
             {
                 skipped++;
                 continue;
             }
 
-            string? parentDir = Path.GetDirectoryName(destPath);
-            if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
-            {
-                Directory.CreateDirectory(parentDir);
-            }
+            await using var entryStream = entry.Open();
+            await using var ms = new MemoryStream();
+            await entryStream.CopyToAsync(ms, ct);
+            ms.Position = 0;
+            await sourceProvider.UploadAsync(entry.FullName, ms, null, ct);
 
-            entry.ExtractToFile(destPath, overwrite: false);
             restored++;
             bytesRestored += entry.Length;
         }
@@ -247,19 +264,18 @@ public sealed class BlobLifecycleEngine
         };
     }
 
-    public string? GetLatestArchiveZip(string ruleName)
+    public string? GetLatestArchiveZip(string ruleName) =>
+        GetLatestArchiveZipAsync(ruleName).GetAwaiter().GetResult();
+
+    public async Task<string?> GetLatestArchiveZipAsync(string ruleName, CancellationToken ct = default)
     {
-        string dir = GetRuleArchiveDir(ruleName);
-        if (!Directory.Exists(dir)) return null;
-
-        return Directory.GetFiles(dir, "*.blobs.zip")
-            .Select(f => new FileInfo(f))
-            .OrderByDescending(f => f.LastWriteTimeUtc)
-            .FirstOrDefault()?.FullName;
+        string prefix = $"blobs/{SanitizeFileName(ruleName)}";
+        var objects = await _archiveProvider.ListAsync(prefix, recursive: false, ct);
+        return objects
+            .Where(o => o.RelativePath.EndsWith(".blobs.zip", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(o => o.LastModifiedUtc)
+            .FirstOrDefault()?.Path;
     }
-
-    private string GetRuleArchiveDir(string ruleName) =>
-        Path.Combine(_archiveBaseDir, "blobs", SanitizeFileName(ruleName));
 
     private static HashSet<string> NormalizeExtensions(IEnumerable<string> extensions)
     {
@@ -290,13 +306,5 @@ public sealed class BlobLifecycleEngine
             name = name.Replace(c, '_');
         }
         return string.IsNullOrWhiteSpace(name) ? "blob_rule" : name;
-    }
-
-    private static async Task<string> ComputeFileSha256Async(string filePath, CancellationToken ct)
-    {
-        using var sha256 = SHA256.Create();
-        await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, true);
-        byte[] hash = await sha256.ComputeHashAsync(stream, ct);
-        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 }

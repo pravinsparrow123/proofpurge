@@ -209,5 +209,73 @@ public class SqlServerCatalogInspector : ICatalogInspector
 
         return cols;
     }
+
+    public async Task<List<TableHazardWarning>> GetTableHazardsAsync(
+        string connectionString,
+        IEnumerable<string> tableNames,
+        CancellationToken ct = default)
+    {
+        var targetSet = new HashSet<string>(tableNames, StringComparer.OrdinalIgnoreCase);
+        var warnings = new List<TableHazardWarning>();
+        if (targetSet.Count == 0) return warnings;
+
+        const string triggerSql = @"
+            SELECT OBJECT_NAME(t.parent_id) AS TableName, t.name AS TriggerName
+            FROM sys.triggers t
+            INNER JOIN sys.trigger_events te ON t.object_id = te.object_id
+            WHERE t.is_ms_shipped = 0
+              AND t.is_disabled = 0
+              AND t.is_instead_of_trigger = 0
+              AND te.type_desc = 'DELETE';";
+
+        const string cascadeSql = @"
+            SELECT OBJECT_NAME(fk.parent_object_id) AS ChildTable,
+                   fk.name AS FkName,
+                   OBJECT_NAME(fk.referenced_object_id) AS ParentTable
+            FROM sys.foreign_keys fk
+            WHERE fk.delete_referential_action = 1;";
+
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        await using (var cmd = new SqlCommand(triggerSql, conn))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                string tbl = reader.GetString(0);
+                string trig = reader.GetString(1);
+                if (targetSet.Contains(tbl))
+                {
+                    warnings.Add(new TableHazardWarning(
+                        tbl,
+                        "AFTER_DELETE_TRIGGER",
+                        trig,
+                        $"AFTER DELETE trigger '{trig}' on '{tbl}' may fire during micro-batch deletes and add lock/log overhead."));
+                }
+            }
+        }
+
+        await using (var cmd = new SqlCommand(cascadeSql, conn))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                string child = reader.GetString(0);
+                string fkName = reader.GetString(1);
+                string parent = reader.GetString(2);
+                if (targetSet.Contains(child) || targetSet.Contains(parent))
+                {
+                    warnings.Add(new TableHazardWarning(
+                        child,
+                        "ON_DELETE_CASCADE",
+                        fkName,
+                        $"Foreign key '{fkName}' ({child} -> {parent}) has ON DELETE CASCADE enabled; deleting parent rows will cascade at the database level."));
+                }
+            }
+        }
+
+        return warnings;
+    }
 }
 

@@ -9,6 +9,10 @@ storage_sink:
   prefix: 
   region: 
   compression: snappy
+  azure_connection_string: 
+  account_url: 
+  container: 
+  access_tier: 
 safety_thresholds:
   max_batch_size: 2000
   throttle_pause_ms: 250
@@ -23,9 +27,6 @@ policies:
   where_clause: Status = 'CLOSED'
   action: dry_run
   cascade_children:
-  - table: AuditLogs
-    foreign_key: AccountId
-    children: []
   - table: Orders
     foreign_key: AccountId
     children:
@@ -35,3 +36,19 @@ policies:
     - table: Shipments
       foreign_key: OrderId
       children: []
+  - table: AuditLogs
+    foreign_key: AccountId
+    children: []
+  linked_blob_columns: []
+- name: policy_2
+  description: 
+  root_table: Accounts
+  retention_cutoff: 1y
+  date_column: LastActivityDate
+  where_clause: ''
+  action: archive_and_purge
+  cascade_children: []
+  linked_blob_columns: []
+blob_targets: []
+audit:
+  signing_key: 

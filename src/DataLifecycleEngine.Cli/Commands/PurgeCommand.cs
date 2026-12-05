@@ -206,6 +206,14 @@ public class PurgeCommand : AsyncCommand<PurgeCommandSettings>
             {
                 AnsiConsole.MarkupLine($"\n[green]✓ Successfully completed policy '{policy.Name}'![/] Total purged: [bold]{runResult.TotalRowsPurged:N0}[/] rows in [bold]{runResult.TotalDuration.TotalSeconds:F2}s[/].");
 
+                if (!options.DryRun && policy.LinkedBlobColumns.Count > 0)
+                {
+                    int deletedBlobs = await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.DeleteLinkedBlobsForPolicyAsync(
+                        config, policy, cancellationToken);
+                    if (deletedBlobs > 0)
+                        AnsiConsole.MarkupLine($"[green]✓ Deleted {deletedBlobs:N0} linked external blobs referenced by '{policy.Name}'.[/]");
+                }
+
                 if (settings.Certify)
                 {
                     string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);

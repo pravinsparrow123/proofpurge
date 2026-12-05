@@ -66,11 +66,18 @@ dotnet run --project src/DataLifecycleEngine.Cli -- purge --live --force --certi
 ### 6. Cryptographic Compliance Certifier (`certify`)
 Issues tamper-evident, digitally signed (HMAC-SHA256) JSON and PDF compliance certificates detailing purged records, archived Parquet file hashes, and compliance attestations under GDPR Article 17, India DPDP Act 2023, and HIPAA.
 ```bash
-# Generate signed PDF and JSON certificates
-dotnet run --project src/DataLifecycleEngine.Cli -- certify -c configs/retention-policy.example.yaml
+# Generate signed PDF and JSON certificates (with optional --run-id)
+dotnet run --project src/DataLifecycleEngine.Cli -- certify --run-id RUN-20261205 -c configs/retention-policy.example.yaml
 
 # Verify certificate authenticity and storage file integrity
 dotnet run --project src/DataLifecycleEngine.Cli -- certify --verify audit-certificates/purge_inactive_accounts_and_orders_CERT-20261121-C1A2A5C3.audit.json
+```
+
+### 7. Blob & File Storage Lifecycle (`blobs`)
+Scans, archives (`.blobs.zip` + SHA-256), purges, and idempotently restores PDFs, images, videos, and trace files on local/NAS folders or Azure Blob Storage:
+```bash
+# Scan or archive Azure Blob Storage container prefix
+dotnet run --project src/DataLifecycleEngine.Cli -- blobs -a scan --provider azure --container invoices --prefix 2024 -c configs/retention-policy.example.yaml
 ```
 
 ---

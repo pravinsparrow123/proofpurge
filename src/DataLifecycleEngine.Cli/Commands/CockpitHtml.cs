@@ -547,9 +547,24 @@ internal static class CockpitHtml
           <label for="blob-name">Rule Name</label>
           <input id="blob-name" data-testid="blob-name" type="text" value="media_and_traces" />
         </div>
-        <div class="field" style="grid-column: span 2;">
+        <div class="field">
+          <label for="blob-provider">Storage Provider</label>
+          <select id="blob-provider" data-testid="blob-provider" onchange="toggleBlobProviderFields()">
+            <option value="local">Local / NAS Folder</option>
+            <option value="azure">Azure Blob Storage</option>
+          </select>
+        </div>
+        <div class="field" id="blob-dir-wrap">
           <label for="blob-dir">Source Folder Path</label>
           <input id="blob-dir" data-testid="blob-dir" type="text" value="./blob-demo" />
+        </div>
+        <div class="field" id="blob-container-wrap" style="display:none;">
+          <label for="blob-container">Azure Container</label>
+          <input id="blob-container" data-testid="blob-container" type="text" placeholder="e.g. invoices" />
+        </div>
+        <div class="field" id="blob-prefix-wrap" style="display:none;">
+          <label for="blob-prefix">Virtual Folder Prefix</label>
+          <input id="blob-prefix" data-testid="blob-prefix" type="text" placeholder="e.g. 2024/pdfs" />
         </div>
         <div class="field" style="grid-column: span 2;">
           <label for="blob-ext">File Extensions (comma-separated)</label>
@@ -595,20 +610,35 @@ internal static class CockpitHtml
     function openModal(id) { document.getElementById(id).classList.add('open'); }
     function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
+    function toggleBlobProviderFields() {
+      const p = document.getElementById('blob-provider').value;
+      const isAzure = p === 'azure';
+      document.getElementById('blob-dir-wrap').style.display = isAzure ? 'none' : 'block';
+      document.getElementById('blob-container-wrap').style.display = isAzure ? 'block' : 'none';
+      document.getElementById('blob-prefix-wrap').style.display = isAzure ? 'block' : 'none';
+    }
+
     async function openBlobsModal() {
       const res = await fetch('/api/blobs');
       const b = await res.json();
       document.getElementById('blob-name').value = b.name || 'media_and_traces';
+      document.getElementById('blob-provider').value = b.provider || 'local';
       document.getElementById('blob-dir').value = b.sourceDirectory || './blob-demo';
+      document.getElementById('blob-container').value = b.container || '';
+      document.getElementById('blob-prefix').value = b.prefix || '';
       document.getElementById('blob-ext').value = b.extensions || '.pdf, .png, .jpg, .mp4, .trace, .log';
       document.getElementById('blob-cutoff').value = b.retentionCutoff || '90d';
+      toggleBlobProviderFields();
       openModal('blobs-modal');
     }
 
     async function runBlobAction(action) {
       const payload = {
         name: document.getElementById('blob-name').value,
+        provider: document.getElementById('blob-provider').value,
         sourceDirectory: document.getElementById('blob-dir').value,
+        container: document.getElementById('blob-container').value,
+        prefix: document.getElementById('blob-prefix').value,
         extensions: document.getElementById('blob-ext').value,
         retentionCutoff: document.getElementById('blob-cutoff').value
       };

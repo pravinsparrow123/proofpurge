@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -37,9 +38,68 @@ public class UiCommandSettings : CommandSettings
     [Description("Local HTTP port for the ProofPurge Web Cockpit.")]
     public int Port { get; set; } = 5050;
 
+    [CommandOption("--host <HOST>")]
+    [Description("Bind host address (default: 127.0.0.1). Non-loopback hosts like 0.0.0.0 require PROOFPURGE_UI_TOKEN or Basic Auth.")]
+    public string Host { get; set; } = "127.0.0.1";
+
     [CommandOption("--open")]
     [Description("Automatically open the Web Cockpit in your default browser.")]
     public bool OpenBrowser { get; set; }
+}
+
+public static class UiAuthHelper
+{
+    public static bool IsLoopbackHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return true;
+        string h = host.Trim().ToLowerInvariant();
+        return h is "127.0.0.1" or "localhost" or "::1" or "[::1]";
+    }
+
+    public static bool HasConfiguredAuth(string? token, string? user, string? pass) =>
+        !string.IsNullOrWhiteSpace(token) ||
+        (!string.IsNullOrWhiteSpace(user) && !string.IsNullOrWhiteSpace(pass));
+
+    public static bool IsAuthorized(string? authorizationHeader, string? expectedToken, string? expectedUser, string? expectedPass)
+    {
+        if (string.IsNullOrWhiteSpace(authorizationHeader)) return false;
+
+        if (!string.IsNullOrWhiteSpace(expectedToken) &&
+            authorizationHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            string provided = authorizationHeader["Bearer ".Length..].Trim();
+            return FixedEquals(provided, expectedToken);
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedUser) &&
+            !string.IsNullOrWhiteSpace(expectedPass) &&
+            authorizationHeader.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                string encoded = authorizationHeader["Basic ".Length..].Trim();
+                string decoded = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+                int sep = decoded.IndexOf(':');
+                if (sep <= 0) return false;
+                string u = decoded[..sep];
+                string p = decoded[(sep + 1)..];
+                return FixedEquals(u, expectedUser) && FixedEquals(p, expectedPass);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool FixedEquals(string a, string b)
+    {
+        byte[] ba = Encoding.UTF8.GetBytes(a);
+        byte[] bb = Encoding.UTF8.GetBytes(b);
+        return ba.Length == bb.Length && CryptographicOperations.FixedTimeEquals(ba, bb);
+    }
 }
 
 public class UiCommand : AsyncCommand<UiCommandSettings>
@@ -109,22 +169,36 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             }
         }
 
+        string host = string.IsNullOrWhiteSpace(settings.Host) ? "127.0.0.1" : settings.Host.Trim();
+        bool requireAuth = !UiAuthHelper.IsLoopbackHost(host);
+        string? uiToken = Environment.GetEnvironmentVariable("PROOFPURGE_UI_TOKEN");
+        string? uiUser = Environment.GetEnvironmentVariable("PROOFPURGE_UI_USER");
+        string? uiPass = Environment.GetEnvironmentVariable("PROOFPURGE_UI_PASS");
+
+        if (requireAuth && !UiAuthHelper.HasConfiguredAuth(uiToken, uiUser, uiPass))
+        {
+            AnsiConsole.MarkupLine("[red]Security Error:[/] Binding non-loopback host '{0}' requires PROOFPURGE_UI_TOKEN or PROOFPURGE_UI_USER + PROOFPURGE_UI_PASS.", Markup.Escape(host));
+            return 1;
+        }
+
         var state = new CockpitState
         {
             Config = PolicyLoader.LoadFromFile(settings.ConfigPath)
         };
-        string url = $"http://localhost:{settings.Port}/";
+        string listenerHost = host is "0.0.0.0" or "*" ? "+" : host;
+        string url = $"http://{listenerHost}:{settings.Port}/";
+        string displayUrl = host is "0.0.0.0" or "*" or "+" ? $"http://0.0.0.0:{settings.Port}/" : url;
 
         using var listener = new HttpListener();
         listener.Prefixes.Add(url);
         listener.Start();
 
-        AnsiConsole.MarkupLine($"[bold green]ProofPurge Web Cockpit running at[/] [bold cyan]{url}[/]");
+        AnsiConsole.MarkupLine($"[bold green]ProofPurge Web Cockpit running at[/] [bold cyan]{displayUrl}[/]" + (requireAuth ? " [yellow](Auth Enabled)[/]" : " [grey](Loopback Only)[/]"));
         AnsiConsole.MarkupLine("[grey]Press Ctrl+C to stop the server.[/]");
 
         if (settings.OpenBrowser)
         {
-            TryOpenBrowser(url);
+            TryOpenBrowser(displayUrl);
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -154,6 +228,13 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             {
                 try
                 {
+                    if (requireAuth && !UiAuthHelper.IsAuthorized(ctx.Request.Headers["Authorization"], uiToken, uiUser, uiPass))
+                    {
+                        ctx.Response.StatusCode = 401;
+                        ctx.Response.Headers["WWW-Authenticate"] = "Basic realm=\"ProofPurge Cockpit\", Bearer";
+                        await WriteJsonAsync(ctx.Response, 401, new { error = "Unauthorized. Provide Bearer PROOFPURGE_UI_TOKEN or HTTP Basic Auth." });
+                        return;
+                    }
                     await HandleRequestAsync(ctx, settings.ConfigPath, state, cts.Token);
                 }
                 catch (Exception ex)
@@ -395,11 +476,17 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 });
             }
 
+            var hazards = await inspector.GetTableHazardsAsync(config.TargetDatabase.ConnectionString, involvedTables, ct);
+            var combinedWarnings = plan.MissingIndexWarnings
+                .Concat(hazards.Select(h => $"[{h.HazardType}] {h.Description}"))
+                .ToList();
+
             await WriteJsonAsync(ctx.Response, 200, new
             {
                 deletionOrder = plan.DeletionOrder,
                 tables = tableRows,
-                warnings = plan.MissingIndexWarnings
+                warnings = combinedWarnings,
+                hazardWarnings = hazards
             });
             return;
         }
@@ -485,6 +572,10 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             var archiver = new CascadeArchiver(new ParquetArchiver(sink));
 
             var archives = await archiver.ArchivePolicyCascadeAsync(config.TargetDatabase.ConnectionString, policy, plan, ct);
+            if (policy.LinkedBlobColumns.Count > 0)
+            {
+                await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.ArchiveLinkedBlobsForPolicyAsync(config, policy, ct);
+            }
             await WriteJsonAsync(ctx.Response, 200, new
             {
                 archives = archives.Select(a => new
@@ -505,9 +596,14 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
             string filePath = doc.RootElement.GetProperty("filePath").GetString() ?? string.Empty;
             string tableName = doc.RootElement.GetProperty("tableName").GetString() ?? string.Empty;
+            string defaultSchema = config.TargetDatabase.Driver.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
+                                   config.TargetDatabase.Driver.Equals("postgresql", StringComparison.OrdinalIgnoreCase) ||
+                                   config.TargetDatabase.Driver.Equals("npgsql", StringComparison.OrdinalIgnoreCase)
+                ? "public"
+                : "dbo";
             string schema = doc.RootElement.TryGetProperty("schema", out var sc) && !string.IsNullOrWhiteSpace(sc.GetString())
                 ? sc.GetString()!
-                : "dbo";
+                : defaultSchema;
 
             if (!File.Exists(filePath))
             {
@@ -516,14 +612,18 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             }
 
             var sink = StorageSinkFactory.CreateSink(config.StorageSink);
-            var restorer = new ParquetRestorer(sink);
+            var restorer = new ParquetRestorer(sink, config.TargetDatabase.Driver);
+            var warnings = new List<string>();
+            restorer.OnWarning += w => warnings.Add(w);
             long restoredCount = await restorer.RestoreTableAsync(config.TargetDatabase.ConnectionString, filePath, tableName, schema, ct);
+            await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.RestoreLinkedBlobsForTableAsync(config, tableName, ct);
 
             await WriteJsonAsync(ctx.Response, 200, new
             {
                 tableName,
                 schema,
                 restoredCount,
+                warnings,
                 fileName = Path.GetFileName(filePath)
             });
             return;
@@ -539,7 +639,12 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             var restoreOrder = plan.DeletionOrder.AsEnumerable().Reverse().ToList();
             string policyArchiveDir = Path.Combine(config.StorageSink.LocalPath, policy.Name);
             var sink = StorageSinkFactory.CreateSink(config.StorageSink);
-            var restorer = new ParquetRestorer(sink);
+            var restorer = new ParquetRestorer(sink, config.TargetDatabase.Driver);
+            string defaultSchema = config.TargetDatabase.Driver.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
+                                   config.TargetDatabase.Driver.Equals("postgresql", StringComparison.OrdinalIgnoreCase) ||
+                                   config.TargetDatabase.Driver.Equals("npgsql", StringComparison.OrdinalIgnoreCase)
+                ? "public"
+                : "dbo";
 
             var results = new List<object>();
             long totalRestored = 0;
@@ -554,7 +659,8 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 foreach (var tbl in restoreOrder)
                 {
                     if (!latestByTable.TryGetValue(tbl, out var fi)) continue;
-                    long count = await restorer.RestoreTableAsync(config.TargetDatabase.ConnectionString, fi.FullName, tbl, "dbo", ct);
+                    long count = await restorer.RestoreTableAsync(config.TargetDatabase.ConnectionString, fi.FullName, tbl, defaultSchema, ct);
+                    await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.RestoreLinkedBlobsForTableAsync(config, tbl, ct);
                     totalRestored += count;
                     results.Add(new { tableName = tbl, restoredCount = count, fileName = fi.Name });
                 }
@@ -632,6 +738,10 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                         var sink = StorageSinkFactory.CreateSink(jobConfig.StorageSink);
                         var archiver = new CascadeArchiver(new ParquetArchiver(sink));
                         await archiver.ArchivePolicyCascadeAsync(jobConfig.TargetDatabase.ConnectionString, jobPolicy, plan, ct);
+                        if (jobPolicy.LinkedBlobColumns.Count > 0)
+                        {
+                            await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.ArchiveLinkedBlobsForPolicyAsync(jobConfig, jobPolicy, ct);
+                        }
                         lock (state.JobLock) { job.AutoArchived = true; }
                     }
 
@@ -667,6 +777,11 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                             DryRun = isDryRun
                         },
                         ct);
+
+                    if (!isDryRun && runResult.CompletedSuccessfully && jobPolicy.LinkedBlobColumns.Count > 0)
+                    {
+                        await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.DeleteLinkedBlobsForPolicyAsync(jobConfig, jobPolicy, ct);
+                    }
 
                     lock (state.JobLock)
                     {
@@ -759,6 +874,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             var firstBlob = config.BlobTargets.FirstOrDefault() ?? new BlobTargetConfig
             {
                 Name = "media_and_traces",
+                Provider = "local",
                 SourceDirectory = "./blob-demo",
                 Extensions = new List<string> { ".pdf", ".png", ".jpg", ".mp4", ".trace", ".log" },
                 RetentionCutoff = "90d"
@@ -766,7 +882,10 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             await WriteJsonAsync(ctx.Response, 200, new
             {
                 name = firstBlob.Name,
+                provider = firstBlob.Provider,
                 sourceDirectory = firstBlob.SourceDirectory,
+                container = firstBlob.Container ?? string.Empty,
+                prefix = firstBlob.Prefix ?? string.Empty,
                 extensions = string.Join(", ", firstBlob.Extensions),
                 retentionCutoff = firstBlob.RetentionCutoff,
                 archiveBeforePurge = firstBlob.ArchiveBeforePurge
@@ -781,7 +900,10 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             var rule = new BlobTargetConfig
             {
                 Name = r.TryGetProperty("name", out var n) && !string.IsNullOrWhiteSpace(n.GetString()) ? n.GetString()! : "media_and_traces",
+                Provider = r.TryGetProperty("provider", out var pr) && !string.IsNullOrWhiteSpace(pr.GetString()) ? pr.GetString()! : "local",
                 SourceDirectory = r.TryGetProperty("sourceDirectory", out var sd) ? (sd.GetString() ?? "./blob-demo") : "./blob-demo",
+                Container = r.TryGetProperty("container", out var cn) && !string.IsNullOrWhiteSpace(cn.GetString()) ? cn.GetString() : null,
+                Prefix = r.TryGetProperty("prefix", out var px) && !string.IsNullOrWhiteSpace(px.GetString()) ? px.GetString() : null,
                 Extensions = (r.TryGetProperty("extensions", out var ex) ? (ex.GetString() ?? ".pdf,.png,.mp4,.trace") : ".pdf,.png,.mp4,.trace")
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList(),
                 RetentionCutoff = r.TryGetProperty("retentionCutoff", out var rc) && !string.IsNullOrWhiteSpace(rc.GetString()) ? rc.GetString()! : "90d",
@@ -797,10 +919,12 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 return;
             }
 
-            var blobEngine = new BlobLifecycleEngine(config.StorageSink.LocalPath);
+            var sourceProvider = BlobLifecycleEngine.CreateSourceProvider(rule, config.StorageSink);
+            var archiveProvider = DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.CreateArchiveProvider(config.StorageSink);
+            var blobEngine = new BlobLifecycleEngine(sourceProvider, archiveProvider, config.StorageSink.LocalPath);
             if (path == "/api/blobs/scan")
             {
-                var scan = blobEngine.Scan(rule);
+                var scan = await blobEngine.ScanAsync(rule, ct);
                 await WriteJsonAsync(ctx.Response, 200, scan);
                 return;
             }
@@ -818,7 +942,7 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             }
             if (path == "/api/blobs/restore")
             {
-                var restore = blobEngine.Restore(rule);
+                var restore = await blobEngine.RestoreAsync(rule, null, ct);
                 await WriteJsonAsync(ctx.Response, 200, restore);
                 return;
             }

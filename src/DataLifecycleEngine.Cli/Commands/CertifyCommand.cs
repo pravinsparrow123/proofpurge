@@ -33,6 +33,10 @@ public class CertifyCommandSettings : CommandSettings
     [CommandOption("--key <SECRET>")]
     [Description("Custom enterprise secret key for HMAC-SHA256 signature generation/verification.")]
     public string? SigningKey { get; set; }
+
+    [CommandOption("--run-id <RUN_ID>")]
+    [Description("Associate the generated compliance certificate with a specific purge run ID.")]
+    public string? RunId { get; set; }
 }
 
 public class CertifyCommand : AsyncCommand<CertifyCommandSettings>
@@ -49,7 +53,10 @@ public class CertifyCommand : AsyncCommand<CertifyCommandSettings>
         // Mode 1: Verification of existing certificate
         if (!string.IsNullOrWhiteSpace(settings.VerifyPath))
         {
-            return await VerifyExistingCertificateAsync(settings.VerifyPath, settings.SigningKey, cancellationToken);
+            string? verifyKey = !string.IsNullOrWhiteSpace(settings.SigningKey)
+                ? settings.SigningKey
+                : Environment.GetEnvironmentVariable("PROOFPURGE_SIGNING_KEY");
+            return await VerifyExistingCertificateAsync(settings.VerifyPath, verifyKey, cancellationToken);
         }
 
         // Mode 2: Generate new compliance certificate
@@ -118,6 +125,17 @@ public class CertifyCommand : AsyncCommand<CertifyCommandSettings>
                 null,
                 settings.SigningKey,
                 cancellationToken);
+
+            if (!string.IsNullOrWhiteSpace(settings.RunId))
+            {
+                cert.CertificateId = $"CERT-{settings.RunId.Trim().ToUpperInvariant()}";
+                string? effectiveKey = !string.IsNullOrWhiteSpace(settings.SigningKey)
+                    ? settings.SigningKey
+                    : (!string.IsNullOrWhiteSpace(config.Audit?.SigningKey)
+                        ? config.Audit.SigningKey
+                        : Environment.GetEnvironmentVariable("PROOFPURGE_SIGNING_KEY"));
+                AuditCryptographer.SignCertificate(cert, effectiveKey);
+            }
 
             var (jsonPath, pdfPath) = await AuditCertificateService.ExportCertificateAsync(
                 cert,

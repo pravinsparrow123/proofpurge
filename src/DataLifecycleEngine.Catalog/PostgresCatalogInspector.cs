@@ -173,4 +173,76 @@ public class PostgresCatalogInspector : ICatalogInspector
 
         return cols;
     }
+
+    public async Task<List<TableHazardWarning>> GetTableHazardsAsync(
+        string connectionString,
+        IEnumerable<string> tableNames,
+        CancellationToken ct = default)
+    {
+        var targetSet = new HashSet<string>(tableNames, StringComparer.OrdinalIgnoreCase);
+        var warnings = new List<TableHazardWarning>();
+        if (targetSet.Count == 0) return warnings;
+
+        const string triggerSql = @"
+            SELECT c.relname AS TableName, t.tgname AS TriggerName
+            FROM pg_trigger t
+            JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE NOT t.tgisinternal
+              AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND (t.tgtype & 8) <> 0
+              AND (t.tgtype & 2) = 0;";
+
+        const string cascadeSql = @"
+            SELECT c.relname AS ChildTable,
+                   con.conname AS FkName,
+                   refc.relname AS ParentTable
+            FROM pg_constraint con
+            JOIN pg_class c ON c.oid = con.conrelid
+            JOIN pg_class refc ON refc.oid = con.confrelid
+            WHERE con.contype = 'f'
+              AND con.confdeltype = 'c';";
+
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        await using (var cmd = new NpgsqlCommand(triggerSql, conn))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                string tbl = reader.GetString(0);
+                string trig = reader.GetString(1);
+                if (targetSet.Contains(tbl))
+                {
+                    warnings.Add(new TableHazardWarning(
+                        tbl,
+                        "AFTER_DELETE_TRIGGER",
+                        trig,
+                        $"AFTER DELETE trigger '{trig}' on '{tbl}' may fire during micro-batch deletes and add lock/WAL overhead."));
+                }
+            }
+        }
+
+        await using (var cmd = new NpgsqlCommand(cascadeSql, conn))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                string child = reader.GetString(0);
+                string fkName = reader.GetString(1);
+                string parent = reader.GetString(2);
+                if (targetSet.Contains(child) || targetSet.Contains(parent))
+                {
+                    warnings.Add(new TableHazardWarning(
+                        child,
+                        "ON_DELETE_CASCADE",
+                        fkName,
+                        $"Foreign key '{fkName}' ({child} -> {parent}) has ON DELETE CASCADE enabled; deleting parent rows will cascade at the database level."));
+                }
+            }
+        }
+
+        return warnings;
+    }
 }

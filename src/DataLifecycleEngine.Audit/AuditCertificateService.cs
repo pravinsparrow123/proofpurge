@@ -72,8 +72,14 @@ public class AuditCertificateService
             cert.TotalParquetSizeBytes += arch.CompressedSizeBytes;
         }
 
-        // Cryptographically sign the certificate
-        AuditCryptographer.SignCertificate(cert, signingKey);
+        // Cryptographically sign the certificate (CLI/arg > YAML config > PROOFPURGE_SIGNING_KEY)
+        string? effectiveKey = !string.IsNullOrWhiteSpace(signingKey)
+            ? signingKey
+            : (!string.IsNullOrWhiteSpace(config.Audit?.SigningKey)
+                ? config.Audit.SigningKey
+                : Environment.GetEnvironmentVariable("PROOFPURGE_SIGNING_KEY"));
+
+        AuditCryptographer.SignCertificate(cert, effectiveKey);
 
         return cert;
     }

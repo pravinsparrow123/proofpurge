@@ -8,6 +8,7 @@ public class ExecutionPlan
 {
     public List<string> DeletionOrder { get; set; } = new();
     public List<ForeignKeyInfo> Relationships { get; set; } = new();
+    public List<ForeignKeyInfo> SelfReferencingRelationships { get; set; } = new();
     public List<string> MissingIndexWarnings { get; set; } = new();
     public List<string> CyclicDependencies { get; set; } = new();
     public bool HasCycles => CyclicDependencies.Count > 0;
@@ -44,8 +45,9 @@ public class TopologicalSorter
         {
             if (string.Equals(fk.ChildTable, fk.ParentTable, StringComparison.OrdinalIgnoreCase))
             {
+                plan.SelfReferencingRelationships.Add(fk);
                 plan.MissingIndexWarnings.Add(
-                    $"Self-referencing table detected: {fk.ChildTable}. Deletes will require hierarchical level-by-level batching or nullable FK zeroing.");
+                    $"Self-referencing table detected: {fk.ChildTable} ({fk.ChildColumn} -> {fk.ParentColumn}). Deletes will proceed bottom-up by hierarchy depth.");
             }
             else
             {

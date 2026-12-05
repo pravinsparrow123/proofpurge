@@ -114,6 +114,16 @@ public class ArchiveCommand : AsyncCommand<ArchiveCommandSettings>
             AnsiConsole.Write(resultTable);
             AnsiConsole.MarkupLine($"\n[green]✓ Archival successfully completed for policy '{policy.Name}'![/]");
 
+            if (policy.LinkedBlobColumns.Count > 0)
+            {
+                var linkedArchives = await DataLifecycleEngine.Cli.Helpers.LinkedBlobDbHelper.ArchiveLinkedBlobsForPolicyAsync(
+                    config, policy, cancellationToken);
+                foreach (var la in linkedArchives)
+                {
+                    AnsiConsole.MarkupLine($"[green]✓ Archived {la.FileCount:N0} linked blobs ({la.RuleName}) to[/] [cyan]{Markup.Escape(la.ArchiveZipPath)}[/]");
+                }
+            }
+
             if (settings.Certify && completedArchives.Count > 0)
             {
                 var cert = await DataLifecycleEngine.Audit.AuditCertificateService.CreateCertificateAsync(
