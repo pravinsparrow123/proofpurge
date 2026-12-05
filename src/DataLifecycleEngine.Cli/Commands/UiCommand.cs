@@ -171,6 +171,13 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
 
         string host = string.IsNullOrWhiteSpace(settings.Host) ? "127.0.0.1" : settings.Host.Trim();
         bool requireAuth = !UiAuthHelper.IsLoopbackHost(host);
+        var startupLicense = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+        var startupEntitlements = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(startupLicense);
+        if (requireAuth && !startupEntitlements.AllowRemoteUiHost)
+        {
+            AnsiConsole.MarkupLine($"[red]Plan Restriction ({startupEntitlements.DisplayName}):[/] Binding non-loopback host '{Markup.Escape(host)}' requires an Enterprise license.");
+            return 1;
+        }
         string? uiToken = Environment.GetEnvironmentVariable("PROOFPURGE_UI_TOKEN");
         string? uiUser = Environment.GetEnvironmentVariable("PROOFPURGE_UI_USER");
         string? uiPass = Environment.GetEnvironmentVariable("PROOFPURGE_UI_PASS");
@@ -261,6 +268,12 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         state.ActivePolicyIndex = Math.Clamp(state.ActivePolicyIndex, 0, config.Policies.Count - 1);
         var policy = config.Policies[state.ActivePolicyIndex];
 
+        if (method == "GET" && path == "/api/health")
+        {
+            await WriteJsonAsync(ctx.Response, 200, new { status = "ok" });
+            return;
+        }
+
         if (method == "GET" && path == "/")
         {
             byte[] bytes = Encoding.UTF8.GetBytes(CockpitHtml.Html);
@@ -268,6 +281,119 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
             ctx.Response.ContentType = "text/html; charset=utf-8";
             await ctx.Response.OutputStream.WriteAsync(bytes, ct);
             ctx.Response.Close();
+            return;
+        }
+
+        if (method == "GET" && (path == "/landing" || path == "/landing/assets/hero-bg.jpg" || path == "/assets/hero-bg.jpg"))
+        {
+            bool isAsset = path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase);
+            string relPath = isAsset ? Path.Combine("landing", "assets", "hero-bg.jpg") : Path.Combine("landing", "index.html");
+            string filePath = Path.Combine(AppContext.BaseDirectory, relPath);
+            if (!File.Exists(filePath))
+                filePath = Path.Combine(Directory.GetCurrentDirectory(), relPath);
+            if (File.Exists(filePath))
+            {
+                byte[] bytes = await File.ReadAllBytesAsync(filePath, ct);
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = isAsset ? "image/jpeg" : "text/html; charset=utf-8";
+                await ctx.Response.OutputStream.WriteAsync(bytes, ct);
+                ctx.Response.Close();
+                return;
+            }
+        }
+
+        if (method == "GET" && path == "/api/license/status")
+        {
+            var lic = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+            var ent = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(lic);
+            int? daysRemaining = lic.ExpiresAtUtc.HasValue
+                ? Math.Max(0, (int)Math.Ceiling((lic.ExpiresAtUtc.Value - DateTime.UtcNow).TotalDays))
+                : null;
+            await WriteJsonAsync(ctx.Response, 200, new
+            {
+                lic.IsValid,
+                lic.IsLicensed,
+                lic.IsGracePeriod,
+                lic.Plan,
+                displayName = ent.DisplayName,
+                lic.Organization,
+                lic.LicenseId,
+                expiresAtUtc = lic.ExpiresAtUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"),
+                daysRemaining,
+                lic.Message,
+                entitlements = new
+                {
+                    ent.MaxPolicies,
+                    ent.MaxRowsPerLivePurge,
+                    ent.AllowAzureBlobStorage,
+                    ent.AllowLinkedBlobColumns,
+                    ent.AllowRemoteUiHost,
+                    ent.UnwatermarkedPdfCertificate
+                }
+            });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/license/login")
+        {
+            string? token = null;
+            try
+            {
+                using var doc = await ReadJsonBodyAsync(ctx.Request, ct);
+                token = doc.RootElement.TryGetProperty("token", out var tk) ? tk.GetString()?.Trim() : null;
+            }
+            catch
+            {
+                await WriteJsonAsync(ctx.Response, 400, new { message = "Invalid JSON request body." });
+                return;
+            }
+
+            var lic = string.IsNullOrWhiteSpace(token)
+                ? new DataLifecycleEngine.Core.Licensing.LicenseValidationResult
+                {
+                    IsValid = true,
+                    IsLicensed = false,
+                    Plan = "community",
+                    Organization = "Community / Evaluation",
+                    LicenseId = "UNLICENSED",
+                    Message = "Running in Community / Evaluation mode."
+                }
+                : DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateToken(
+                    token,
+                    DataLifecycleEngine.Core.Licensing.LicenseGuard.DefaultPublicKeyPem,
+                    DateTime.UtcNow);
+            var ent = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(lic);
+            int? daysRemaining = lic.ExpiresAtUtc.HasValue
+                ? Math.Max(0, (int)Math.Ceiling((lic.ExpiresAtUtc.Value - DateTime.UtcNow).TotalDays))
+                : null;
+
+            string maskedToken = string.IsNullOrWhiteSpace(token)
+                ? "UNLICENSED"
+                : (token.Length > 18 ? $"{token[..10]}...{token[^6..]}" : token);
+
+            await WriteJsonAsync(ctx.Response, lic.IsValid ? 200 : 401, new
+            {
+                lic.IsValid,
+                lic.IsLicensed,
+                lic.IsGracePeriod,
+                lic.Plan,
+                displayName = ent.DisplayName,
+                lic.Organization,
+                lic.LicenseId,
+                expiresAtUtc = lic.ExpiresAtUtc?.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"),
+                daysRemaining,
+                maskedToken,
+                lic.Message,
+                entitlements = new
+                {
+                    ent.MaxPolicies,
+                    ent.MaxRowsPerLivePurge,
+                    ent.AllowAzureBlobStorage,
+                    ent.AllowLinkedBlobColumns,
+                    ent.AllowRemoteUiHost,
+                    ent.UnwatermarkedPdfCertificate
+                }
+            });
             return;
         }
 
@@ -313,6 +439,17 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
 
         if (method == "POST" && path == "/api/policy/add")
         {
+            var lic = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+            var ent = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(lic);
+            if (config.Policies.Count >= ent.MaxPolicies)
+            {
+                await WriteJsonAsync(ctx.Response, 403, new
+                {
+                    error = $"Plan '{ent.DisplayName}' allows at most {ent.MaxPolicies} policy/policies. Upgrade to Pro or Enterprise to add more."
+                });
+                return;
+            }
+
             var newPolicy = new RetentionPolicy
             {
                 Name = $"policy_{config.Policies.Count + 1}",
@@ -690,6 +827,17 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
         if (method == "POST" && (path == "/api/purge/dry-run" || path == "/api/purge/live"))
         {
             bool isDryRun = path == "/api/purge/dry-run";
+            if (!isDryRun)
+            {
+                var lic = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+                var ent = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(lic);
+                var violations = ent.ValidateConfiguration(config);
+                if (violations.Count > 0)
+                {
+                    await WriteJsonAsync(ctx.Response, 403, new { error = string.Join(" ", violations) });
+                    return;
+                }
+            }
             bool alreadyRunning = false;
             PurgeJobStatus job;
             lock (state.JobLock)
@@ -917,6 +1065,20 @@ public class UiCommand : AsyncCommand<UiCommandSettings>
                 PolicyLoader.SaveToFile(configPath, config);
                 await WriteJsonAsync(ctx.Response, 200, new { message = "Blob storage rule saved." });
                 return;
+            }
+
+            if (rule.Provider.Equals("azure", StringComparison.OrdinalIgnoreCase))
+            {
+                var lic = DataLifecycleEngine.Core.Licensing.LicenseGuard.ValidateActiveLicense();
+                var ent = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(lic);
+                if (!ent.AllowAzureBlobStorage)
+                {
+                    await WriteJsonAsync(ctx.Response, 403, new
+                    {
+                        error = $"Plan '{ent.DisplayName}' does not include Azure Blob Storage. Upgrade to Pro or Enterprise."
+                    });
+                    return;
+                }
             }
 
             var sourceProvider = BlobLifecycleEngine.CreateSourceProvider(rule, config.StorageSink);

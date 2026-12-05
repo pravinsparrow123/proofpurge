@@ -83,6 +83,15 @@ public class PurgeCommand : AsyncCommand<PurgeCommandSettings>
             return 1;
         }
 
+        var entitlements = DataLifecycleEngine.Core.Licensing.PlanEntitlements.FromValidation(license);
+        var planViolations = entitlements.ValidateConfiguration(config);
+        if (planViolations.Count > 0)
+        {
+            foreach (var v in planViolations)
+                AnsiConsole.MarkupLine($"[red]Plan Restriction ({entitlements.DisplayName}):[/] {Markup.Escape(v)}");
+            return 1;
+        }
+
         ICatalogInspector inspector = config.TargetDatabase.Driver.ToLowerInvariant() switch
         {
             "postgres" or "postgresql" or "npgsql" => new PostgresCatalogInspector(),

@@ -25,6 +25,8 @@
     <PackageId>ProofPurge.Cli</PackageId>
     <Version>1.1.0</Version>
     <Description>Enterprise Data Lifecycle &amp; Safe Purge Engine CLI</Description>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
 </Project>

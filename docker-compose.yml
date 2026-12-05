@@ -1,0 +1,42 @@
+services:
+  proofpurge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: proofpurge:latest
+    container_name: proofpurge-cockpit
+    ports:
+      - "5050:5050"
+    environment:
+      # Required when binding --host 0.0.0.0 (Enterprise license)
+      PROOFPURGE_UI_TOKEN: "${PROOFPURGE_UI_TOKEN:-change-me-dev-token}"
+      PROOFPURGE_REQUIRE_LICENSE: "${PROOFPURGE_REQUIRE_LICENSE:-false}"
+      PROOFPURGE_LICENSE_KEY: "${PROOFPURGE_LICENSE_KEY:-}"
+      PROOFPURGE_DB_CONN: "${PROOFPURGE_DB_CONN:-}"
+      AZURE_STORAGE_CONNECTION_STRING: "${AZURE_STORAGE_CONNECTION_STRING:-}"
+    volumes:
+      - ./configs:/data/config
+      - ./archives:/data/archives
+      - ./checkpoints:/data/checkpoints
+      - ./audit-certificates:/data/certificates
+    command: ["ui", "--host", "0.0.0.0", "--port", "5050", "-c", "/data/config/retention-policy.yaml"]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["test"]
+    container_name: proofpurge-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}"
+      POSTGRES_DB: proofpurge
+    ports:
+      - "5432:5432"
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    profiles: ["test"]
+    container_name: proofpurge-azurite
+    command: "azurite-blob --blobHost 0.0.0.0"
+    ports:
+      - "10000:10000"

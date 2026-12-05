@@ -110,6 +110,16 @@ public class BlobsCommand : AsyncCommand<BlobsCommandSettings>
             return 0;
         }
 
+        var entitlements = PlanEntitlements.FromValidation(license);
+        foreach (var rule in rules)
+        {
+            if (rule.Provider.Equals("azure", StringComparison.OrdinalIgnoreCase) && !entitlements.AllowAzureBlobStorage)
+            {
+                AnsiConsole.MarkupLine($"[red]Plan Restriction ({entitlements.DisplayName}):[/] Azure Blob Storage requires a Pro or Enterprise license. Use --provider local or set PROOFPURGE_LICENSE_KEY.");
+                return 1;
+            }
+        }
+
         string action = settings.Action.Trim().ToLowerInvariant();
 
         foreach (var rule in rules)

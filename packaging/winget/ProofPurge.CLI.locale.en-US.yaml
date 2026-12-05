@@ -1,0 +1,18 @@
+PackageIdentifier: ProofPurge.CLI
+PackageVersion: 1.1.0
+PackageLocale: en-US
+Publisher: ProofPurge
+PublisherUrl: https://proofpurge.dev
+PackageName: ProofPurge CLI & Cockpit
+PackageUrl: https://proofpurge.dev
+License: MIT
+ShortDescription: Zero-downtime SQL Server & PostgreSQL archiving, cascade purging, and cryptographic compliance CLI.
+Tags:
+  - database
+  - sqlserver
+  - postgresql
+  - parquet
+  - gdpr
+  - compliance
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

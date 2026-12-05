@@ -1,0 +1,269 @@
+name: Release Multi-Platform ProofPurge
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. v1.2.0)"
+        required: true
+        default: "v1.1.0"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      semver: ${{ steps.ver.outputs.semver }}
+    steps:
+      - id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.version }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          SEMVER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    needs: resolve-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish win-x64 single-file binary
+        shell: pwsh
+        run: |
+          $semver = "${{ needs.resolve-version.outputs.semver }}"
+          $tag = "${{ needs.resolve-version.outputs.tag }}"
+          dotnet publish src/DataLifecycleEngine.Cli/DataLifecycleEngine.Cli.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:Version=$semver -o dist/publish/win-x64
+
+          ./scripts/sign-windows.ps1 -TargetFiles @("dist/publish/win-x64/proofpurge.exe")
+          New-Item -ItemType Directory -Force -Path dist/release | Out-Null
+          Compress-Archive -Path dist/publish/win-x64/proofpurge.exe -DestinationPath "dist/release/proofpurge-$tag-win-x64.zip" -Force
+
+      - name: Build WiX .msi installer
+        shell: pwsh
+        run: |
+          $semver = "${{ needs.resolve-version.outputs.semver }}"
+          $tag = "${{ needs.resolve-version.outputs.tag }}"
+          $pubDir = (Resolve-Path "dist/publish/win-x64").Path
+          dotnet build installer/wix/ProofPurge.Installer.wixproj -c Release -p:Version=$semver -p:PublishDir="$pubDir"
+          $msi = Get-ChildItem "installer/wix/bin" -Recurse -Filter "*.msi" | Select-Object -First 1
+          $destMsi = "dist/release/ProofPurge-$tag-win-x64.msi"
+          Copy-Item $msi.FullName $destMsi -Force
+          ./scripts/sign-windows.ps1 -TargetFiles @($destMsi)
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/release/*
+
+  build-linux:
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install nfpm
+        run: |
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt-get update && sudo apt-get install -y nfpm
+
+      - name: Publish & package Linux x64 and arm64 (.tar.gz, .deb, .rpm)
+        run: |
+          TAG="${{ needs.resolve-version.outputs.tag }}"
+          SEMVER="${{ needs.resolve-version.outputs.semver }}"
+          mkdir -p dist/release
+
+          for RID in linux-x64 linux-arm64; do
+            dotnet publish src/DataLifecycleEngine.Cli/DataLifecycleEngine.Cli.csproj \
+              -c Release -r "$RID" --self-contained true \
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+              -p:Version="$SEMVER" -o "dist/publish/${RID}"
+            tar -czf "dist/release/proofpurge-${TAG}-${RID}.tar.gz" -C "dist/publish/${RID}" proofpurge
+
+            if [ "$RID" = "linux-x64" ]; then
+              NFPM_ARCH="amd64"
+            else
+              NFPM_ARCH="arm64"
+            fi
+            export NFPM_ARCH SEMVER BIN_PATH="dist/publish/${RID}/proofpurge"
+            nfpm package -f packaging/nfpm/nfpm.yaml -p deb -t dist/release/
+            nfpm package -f packaging/nfpm/nfpm.yaml -p rpm -t dist/release/
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/release/*
+
+  build-macos:
+    needs: resolve-version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Publish & package macOS x64 and arm64
+        run: |
+          TAG="${{ needs.resolve-version.outputs.tag }}"
+          SEMVER="${{ needs.resolve-version.outputs.semver }}"
+          mkdir -p dist/release
+
+          for RID in osx-x64 osx-arm64; do
+            dotnet publish src/DataLifecycleEngine.Cli/DataLifecycleEngine.Cli.csproj \
+              -c Release -r "$RID" --self-contained true \
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+              -p:Version="$SEMVER" -o "dist/publish/${RID}"
+            tar -czf "dist/release/proofpurge-${TAG}-${RID}.tar.gz" -C "dist/publish/${RID}" proofpurge
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/release/*
+
+  release:
+    needs: [resolve-version, build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: staging
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: staging
+        run: sha256sum * > checksums.txt
+
+      - name: Upload checksums artifact (dry-run / verification)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: staging/checksums.txt
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
+          generate_release_notes: true
+          files: staging/*
+
+  docker:
+    needs: [resolve-version, release]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/proofpurge:${{ needs.resolve-version.outputs.tag }}
+            ghcr.io/${{ github.repository_owner }}/proofpurge:latest
+
+  homebrew:
+    needs: [resolve-version, release]
+    if: startsWith(github.ref, 'refs/tags/') && env.HAS_TAP_TOKEN == 'true'
+    env:
+      HAS_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-checksums
+          path: .
+
+      - name: Update Homebrew tap Formula/proofpurge.rb
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          SEMVER: ${{ needs.resolve-version.outputs.semver }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          SHA_ARM64=$(grep "proofpurge-${TAG}-osx-arm64.tar.gz" checksums.txt | awk '{print $1}')
+          SHA_X64=$(grep "proofpurge-${TAG}-osx-x64.tar.gz" checksums.txt | awk '{print $1}')
+          SHA_LIN_X64=$(grep "proofpurge-${TAG}-linux-x64.tar.gz" checksums.txt | awk '{print $1}')
+          SHA_LIN_ARM64=$(grep "proofpurge-${TAG}-linux-arm64.tar.gz" checksums.txt | awk '{print $1}')
+
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${OWNER}/homebrew-tap.git" tap
+          cd tap
+          mkdir -p Formula
+          cat > Formula/proofpurge.rb <<EOF
+          class Proofpurge < Formula
+            desc "Zero-downtime database archiving, cascade purging, and cryptographic compliance CLI"
+            homepage "https://proofpurge.dev"
+            version "${SEMVER}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/${OWNER}/proofpurge/releases/download/${TAG}/proofpurge-${TAG}-osx-arm64.tar.gz"
+                sha256 "${SHA_ARM64}"
+              end
+              on_intel do
+                url "https://github.com/${OWNER}/proofpurge/releases/download/${TAG}/proofpurge-${TAG}-osx-x64.tar.gz"
+                sha256 "${SHA_X64}"
+              end
+            end
+
+            on_linux do
+              on_intel do
+                url "https://github.com/${OWNER}/proofpurge/releases/download/${TAG}/proofpurge-${TAG}-linux-x64.tar.gz"
+                sha256 "${SHA_LIN_X64}"
+              end
+              on_arm do
+                url "https://github.com/${OWNER}/proofpurge/releases/download/${TAG}/proofpurge-${TAG}-linux-arm64.tar.gz"
+                sha256 "${SHA_LIN_ARM64}"
+              end
+            end
+
+            def install
+              bin.install "proofpurge"
+            end
+
+            test do
+              assert_match "${SEMVER}", shell_output("#{bin}/proofpurge --version")
+            end
+          end
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/proofpurge.rb
+          git commit -m "proofpurge ${TAG}" || exit 0
+          git push

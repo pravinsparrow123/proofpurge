@@ -1,0 +1,15 @@
+name: "proofpurge"
+arch: "${NFPM_ARCH}"
+platform: "linux"
+version: "${SEMVER}"
+section: "database"
+priority: "optional"
+maintainer: "ProofPurge <support@proofpurge.dev>"
+description: "Zero-downtime relational database archiving, foreign-key cascade purging, and cryptographic compliance engine."
+homepage: "https://proofpurge.dev"
+license: "MIT"
+contents:
+  - src: "${BIN_PATH}"
+    dst: "/usr/bin/proofpurge"
+    file_info:
+      mode: 0755

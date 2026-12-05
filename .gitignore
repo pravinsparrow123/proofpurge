@@ -65,3 +65,6 @@ $RECYCLE.BIN/
 # Temporary files
 *.tmp
 *.log
+
+# Published binaries & MSI outputs
+dist/

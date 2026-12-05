@@ -12,6 +12,7 @@ public static class Program
         app.Configure(config =>
         {
             config.SetApplicationName("proofpurge");
+            config.SetApplicationVersion(typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.1.0");
             
             config.AddCommand<InitCommand>("init")
                 .WithDescription("Initializes a new starter retention-policy YAML configuration file.");
